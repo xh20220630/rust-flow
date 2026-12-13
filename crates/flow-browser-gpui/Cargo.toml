@@ -1,0 +1,10 @@
+[package]
+name = "flow-browser-gpui"
+version = "0.1.0"
+edition = "2024"
+description = "Concrete implementation of flow-ui-render's graphics interface for the browser, built on GPUI"
+license = "Apache-2.0"
+
+[dependencies]
+flow-ui-render = { path = "../flow-ui-render" }
+gpui = "0.3.0"

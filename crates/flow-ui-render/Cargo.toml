@@ -1,0 +1,9 @@
+[package]
+name = "flow-ui-render"
+version = "0.1.0"
+edition = "2024"
+description = "UI and rendering abstraction for flow graphs: graphics interface, scene description and interaction"
+license = "Apache-2.0"
+
+[dependencies]
+flow-core = { path = "../flow-core" }
