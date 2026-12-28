@@ -1,14 +1,47 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8" />
 
     <meta name="viewport"
           content="width=device-width, initial-scale=1.0" />
 
-    <title>GPUI Web Demo</title>
+    <title>Flow Studio · 原生 Rust 画布</title>
 
     <link data-trunk rel="rust" />
+    <link data-trunk rel="copy-file" href="web/flow-sdk.js" />
+    <link data-trunk rel="copy-file" href="web/flow-document.js" />
+    <link data-trunk rel="copy-file" href="web/flow-editor.js" />
+    <link data-trunk rel="copy-file" href="web/flow-document.schema.json" />
+    <link data-trunk rel="copy-file" href="docs/examples/branch.flow.json" />
+    <link data-trunk rel="inline" href="web/flow-editor.css" />
+    <link data-trunk rel="copy-file" href="web/flow-performance.js" />
+    <link data-trunk rel="copy-file" href="web/flow-recording.js" />
+    <link data-trunk rel="inline" href="web/flow-performance.css" />
+    <link data-trunk rel="copy-file" href="web/flow-dom.js" />
+    <link data-trunk rel="copy-file" href="web/flow-render.js" />
+    <link data-trunk rel="copy-file" href="web/custom-node-example.js" />
+    <link data-trunk rel="copy-file" href="web/custom-node-example.html" />
+    <link data-trunk rel="copy-file" href="assets/example-images/capture.png" />
+    <link data-trunk rel="copy-file" href="assets/example-images/analyze.png" />
+    <link data-trunk rel="copy-file" href="assets/example-images/deliver.png" />
+    <link data-trunk rel="copy-file" href="assets/fonts/IBMPlexSans-Regular.ttf" />
+    <link data-trunk rel="copy-file" href="assets/fonts/NotoSansSC-Regular.ttf" />
+    <link data-trunk rel="copy-file" href="assets/fonts/NotoSansArabic.ttf" />
+    <link data-trunk rel="copy-file" href="assets/fonts/NotoSansHebrew.ttf" />
+    <link data-trunk rel="copy-file" href="assets/fonts/OFL-NotoSansArabic-Hebrew.txt" />
+    <link data-trunk rel="copy-file" href="web/wgpu-preview.js" />
+    <link data-trunk rel="copy-file" href="web/wgpu-preview.css" />
+    <script type="module">
+        if (new URLSearchParams(location.search).get("renderer") === "wgpu") {
+            await import("/wgpu-preview.js");
+        } else {
+            await Promise.all([
+                import("/flow-sdk.js"), import("/flow-editor.js"),
+                import("/flow-performance.js"), import("/custom-node-example.js")
+            ]);
+        }
+    </script>
 
     <style>
         html, body {
@@ -22,7 +55,12 @@
             position: fixed;
             inset: 0;
         }
+        body {
+            background: #f3f4f8;
+        }
     </style>
 </head>
-<body></body>
+<body>
+    <aside id="flow-performance" aria-label="画布性能监测" tabindex="0" hidden></aside>
+</body>
 </html>

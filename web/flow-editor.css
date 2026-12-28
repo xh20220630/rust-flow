@@ -1,0 +1,81 @@
+#flow-editor {
+    position: fixed;
+    z-index: 4;
+    left: 180px;
+    top: 14px;
+    color: #20263b;
+    font: 12px/1.5 FlowMetrics, "Microsoft YaHei", system-ui, sans-serif;
+    --line: #e4e7f0;
+    --ink: #5b5cf0;
+}
+#flow-editor * { box-sizing: border-box }
+#flow-editor [hidden] { display: none !important }
+#flow-editor :is(button, input, select) { font: inherit; color: inherit }
+#flow-editor button {
+    background: transparent;
+    padding: 0 10px;
+    height: 34px;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    gap: 7px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+#flow-editor button:disabled { opacity: .32; cursor: default }
+#flow-editor svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
+#flow-editor :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px }
+#flow-editor button:not(:disabled):hover, #flow-editor button[aria-expanded="true"] { color: #4746ce; background: #f1f2ff }
+#flow-editor .fe-tools { display: flex; align-items: center; gap: 2px }
+#flow-editor .fe-tools i { height: 16px; border-left: 1px solid var(--line); margin: 0 6px }
+#flow-editor .fe-tools button { padding: 0 7px }
+#flow-editor #fe-file { padding: 0 10px; background: #f4f5fa; font-weight: 600 }
+#flow-editor #fe-file svg:last-child { width: 13px }
+#flow-editor #fe-status { display: flex; align-items: center; gap: 6px; color: #647189; max-width: 150px; overflow: hidden; white-space: nowrap; margin-left: 15px; font-size: 11px }
+#flow-editor #fe-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #17a68c; flex: none }
+#flow-editor #fe-status.fe-danger::before { background: #cc3c46 }
+#flow-editor #fe-menu, #flow-editor dialog {
+    border: 1px solid var(--line);
+    background: white;
+    color: inherit;
+    border-radius: 14px;
+    box-shadow: 0 12px 38px #1220491c, 0 2px 8px #1220490a;
+    padding: 8px;
+}
+#flow-editor #fe-menu { position: absolute; top: 42px; left: 0; width: 244px }
+#flow-editor #fe-menu button { width: 100%; justify-content: flex-start; gap: 10px; height: 37px }
+#flow-editor #fe-menu svg { color: #576688 }
+#flow-editor kbd { font: 11px FlowMetrics, system-ui; color: #77809b; margin-left: auto }
+#flow-editor hr { border: none; border-top: 1px solid #edf0f6; margin: 6px 9px }
+#flow-editor p { color: #69758d; margin: 10px 0 0; line-height: 1.7 }
+#flow-editor #fe-menu p { margin: 5px 10px 6px; font-size: 11px }
+#flow-editor dialog { width: min(770px, 96vw); padding: 0; max-height: 90vh; border-radius: 18px }
+#flow-editor dialog::backdrop { background: #14203d42 }
+#flow-editor :is(header, footer, .fe-meta) { display: flex; align-items: center; gap: 10px; justify-content: space-between }
+#flow-editor header { border-bottom: 1px solid var(--line); padding: 12px 16px 12px 24px }
+#flow-editor h2 { margin: 0; font-size: 16px; font-weight: 600 }
+#flow-editor main { padding: 20px 24px }
+#flow-editor .fe-meta { color: #66728d; flex-wrap: wrap }
+#flow-editor b { color: #4644c5; font-size: 13px; overflow-wrap: anywhere }
+#flow-editor pre { margin: 14px 0 0; padding: 16px; font: 12px/1.6 Consolas, monospace; background: #f6f7fb; max-height: 44vh; overflow: auto; border-radius: 10px }
+#flow-editor footer { border-top: 1px solid var(--line); padding: 14px 24px; justify-content: flex-end }
+#flow-editor footer a { color: #454ac7; text-underline-offset: 3px; margin-right: auto }
+#flow-editor footer button, #flow-editor #fe-add { border-color: var(--line); padding: 0 16px }
+#flow-editor footer .fe-primary { background: var(--ink); color: white }
+#flow-editor footer .fe-primary:hover { background: #4746ce; color: white }
+#flow-editor .fe-port-scroll { overflow: auto; max-height: 38vh; margin: 12px -4px; padding: 4px }
+#flow-editor .fe-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr 1.3fr 1fr 32px; align-items: center; gap: 8px; min-width: 610px; margin-top: 8px }
+#flow-editor .fe-head { color: #586681; font-size: 11px; margin-top: 0 }
+#flow-editor :is(input, select) { width: 100%; height: 34px; background: #fff; border-radius: 7px; border: 1px solid #d8deeb; padding: 0 8px }
+#flow-editor .fe-row button { padding: 4px; color: #8a94aa }
+#flow-editor #fe-error { padding: 0 24px 14px; margin: 0; color: #bf3442 }
+#flow-editor #fe-toast { position: fixed; bottom: 36px; left: 50%; transform: translateX(-50%); padding: 10px 18px; background: #222b45; color: white; box-shadow: 0 4px 22px #14203d26; border-radius: 9px; max-width: 80vw; overflow-wrap: anywhere }
+#flow-editor #fe-toast.fe-danger { background: #a52d3e }
+@media (max-width: 940px) { #flow-editor #fe-status { display: none } }
+@media (max-width: 820px) {
+    #flow-editor { left: 14px; top: auto; bottom: 68px }
+    #flow-editor .fe-tools { background: white; border-radius: 10px; box-shadow: 0 1px 6px #14203d24; padding: 3px }
+    #flow-editor #fe-menu { top: auto; bottom: 46px }
+}

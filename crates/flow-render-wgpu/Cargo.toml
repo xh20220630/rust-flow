@@ -1,0 +1,18 @@
+[package]
+name = "flow-render-wgpu"
+version = "0.1.0"
+edition = "2024"
+description = "Retained GPU renderer for Flow Studio scene caches"
+license = "Apache-2.0"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+flow-core = { path = "../flow-core" }
+flow-ui-render = { path = "../flow-ui-render" }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "webgpu"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+wgpu = { version = "31", default-features = false, features = ["dx12", "metal", "vulkan"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+pollster = "0.4"

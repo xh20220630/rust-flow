@@ -1,0 +1,157 @@
+{
+  "format": "flow-studio",
+  "version": 1,
+  "viewport": {
+    "x": 28,
+    "y": 84,
+    "zoom": 0.9
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "trigger",
+      "title": "收到客户反馈",
+      "detail": "读取反馈内容",
+      "position": {
+        "x": 36,
+        "y": 165
+      },
+      "size": {
+        "width": 224,
+        "height": 96
+      },
+      "ports": [
+        {
+          "id": "out",
+          "direction": "output",
+          "side": "right",
+          "offset": 0.5,
+          "dataType": "feedback",
+          "maxConnections": 1
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "logic",
+      "title": "需要人工处理？",
+      "detail": "根据反馈类别分流",
+      "position": {
+        "x": 334,
+        "y": 165
+      },
+      "size": {
+        "width": 224,
+        "height": 96
+      },
+      "ports": [
+        {
+          "id": "in",
+          "direction": "input",
+          "side": "left",
+          "offset": 0.5,
+          "dataType": "feedback",
+          "maxConnections": 1
+        },
+        {
+          "id": "yes",
+          "direction": "output",
+          "side": "right",
+          "offset": 0.3,
+          "dataType": "feedback",
+          "maxConnections": 1
+        },
+        {
+          "id": "no",
+          "direction": "output",
+          "side": "right",
+          "offset": 0.7,
+          "dataType": "feedback",
+          "maxConnections": 1
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "kind": "output",
+      "title": "转交客服",
+      "detail": "创建人工工单",
+      "position": {
+        "x": 636,
+        "y": 65
+      },
+      "size": {
+        "width": 224,
+        "height": 96
+      },
+      "ports": [
+        {
+          "id": "in",
+          "direction": "input",
+          "side": "left",
+          "offset": 0.5,
+          "dataType": "feedback",
+          "maxConnections": 1
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "output",
+      "title": "自动回复",
+      "detail": "发送常见问题解答",
+      "position": {
+        "x": 636,
+        "y": 265
+      },
+      "size": {
+        "width": 224,
+        "height": 96
+      },
+      "ports": [
+        {
+          "id": "in",
+          "direction": "input",
+          "side": "left",
+          "offset": 0.5,
+          "dataType": "feedback",
+          "maxConnections": 1
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": 1,
+      "source": 1,
+      "sourcePort": "out",
+      "target": 2,
+      "targetPort": "in",
+      "label": null
+    },
+    {
+      "id": 2,
+      "source": 2,
+      "sourcePort": "yes",
+      "target": 3,
+      "targetPort": "in",
+      "label": "是"
+    },
+    {
+      "id": 3,
+      "source": 2,
+      "sourcePort": "no",
+      "target": 4,
+      "targetPort": "in",
+      "label": "否"
+    }
+  ],
+  "selection": {
+    "nodes": [
+      2
+    ],
+    "edges": []
+  },
+  "nodeTypes": {},
+  "assets": {}
+}

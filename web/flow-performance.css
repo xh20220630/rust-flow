@@ -1,0 +1,230 @@
+@font-face {
+    font-family: FlowMetrics;
+    src: url("/IBMPlexSans-Regular.ttf") format("truetype");
+    font-display: swap;
+}
+
+#flow-performance {
+    position: fixed;
+    z-index: 2;
+    overflow: hidden auto;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+    scroll-padding-top: 60px;
+    scrollbar-width: thin;
+    scrollbar-color: #d9deeb transparent;
+    contain: strict;
+    background: white;
+    color: #191e32;
+    font: 12px/1.45 FlowMetrics, "Microsoft YaHei", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    --accent: #5b5cf0;
+    --teal: #119988;
+    --orange: #ec8a32;
+    --muted: #606b83;
+    --line: #e7eaf2;
+    --side: 16px;
+}
+
+#flow-performance *, #flow-performance { box-sizing: border-box }
+#flow-performance [hidden] { display: none !important }
+#flow-performance .icon { width: 16px; height: 16px; flex-shrink: 0 }
+#flow-performance :focus-visible { outline: 2px solid #6663ec; outline-offset: 2px }
+#flow-performance button, #flow-performance summary {
+    font: inherit;
+    cursor: pointer;
+    color: inherit;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+#flow-performance button {
+    border: 1px solid #dadfea;
+    border-radius: 8px;
+    background: white;
+    justify-content: center;
+    font-weight: 600;
+    min-height: 34px;
+    padding: 0 9px;
+    white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+#flow-performance button:disabled { color: #9299ac; background: #f7f8fb; border-color: #edf0f6; cursor: default }
+#flow-performance .tools {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 8px;
+    padding: 9px var(--side) 13px;
+    border-bottom: 1px solid var(--line);
+    background: white;
+}
+#flow-performance #perf-record:enabled {
+    background: #5656e8;
+    border-color: #5050db;
+    color: white;
+    box-shadow: inset 0 1px #ffffff28, 0 2px 3px #33359616;
+}
+#flow-performance #perf-record.recording:enabled { background: #c93c4d; border-color: #bf3748 }
+#flow-performance .recording time { border-left: 1px solid #ffffff66; padding-left: 6px }
+#flow-performance #perf-status { color: #975016; margin: 12px var(--side) 0 }
+#flow-performance .report {
+    margin: 12px var(--side) 0;
+    padding: 0 11px;
+    border: 1px solid #dcdffa;
+    border-radius: 11px;
+    background: #f8f8ff;
+}
+#flow-performance .report summary { min-height: 40px; font-weight: 600 }
+#flow-performance .report-values { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px }
+#flow-performance .report-values b { display: block; font-size: 15px; color: #242949; white-space: nowrap }
+#flow-performance .report p { margin: 7px 0 0 }
+#flow-performance .report footer { text-align: center; color: var(--muted); font-size: 11px; margin-top: 8px }
+#flow-performance .timeline { margin-top: 10px }
+#flow-performance .timeline svg {
+    display: block;
+    height: 46px;
+    width: 100%;
+    cursor: crosshair;
+    border-bottom: 1px solid #dce1ef;
+    margin: 4px 0;
+}
+#flow-performance .timeline [data-field="peak"] { color: #393b65; text-align: right }
+#flow-performance #perf-compare { width: 100%; margin-top: 10px; color: #484bc5; min-height: 30px }
+#flow-performance .comparison {
+    display: grid;
+    grid-template-columns: auto 1fr 1fr 1fr;
+    gap: 5px;
+    text-align: right;
+    margin-top: 12px;
+}
+#flow-performance .comparison > :nth-child(4n+1) { text-align: left }
+#flow-performance .comparison > :nth-child(-n+4) { color: var(--muted); font-size: 11px }
+#flow-performance .better { color: #05765e }
+
+#flow-performance section { padding: 16px var(--side) 13px; border-bottom: 1px solid var(--line) }
+#flow-performance h2, #flow-performance .line, #flow-performance .axis, #flow-performance .paint-total {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+#flow-performance h2 { font-size: 14px; line-height: 22px; font-weight: 600; margin: 0 0 10px; justify-content: flex-start }
+#flow-performance h2 > .icon { color: #5659d6; width: 17px; height: 17px }
+#flow-performance h2 > span { margin-left: auto; font-size: 11px; font-weight: 500 }
+#flow-performance .line { min-height: 26px; color: var(--muted) }
+#flow-performance .line [data-field] { color: #242a41; font-size: 12.5px; font-weight: 500; text-align: right }
+#flow-performance p { color: var(--muted); font-size: 11px; line-height: 1.65; margin: 6px 0 0 }
+#flow-performance .state, #flow-performance .backend {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--muted);
+    background: #f1f3f8;
+    padding: 0 7px;
+    border-radius: 6px;
+}
+#flow-performance .state::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    background: currentColor;
+    border-radius: 50%;
+}
+#flow-performance .state[data-state="active"] { background: #e7f7ef; color: #08785e }
+#flow-performance .state[data-state="slow"] { background: #fff1df; color: #a4520b }
+#flow-performance .over, #flow-performance .line .over { color: #b35410 }
+#flow-performance .backend { color: #4c55a1; background: #eff1ff; font-weight: 600 }
+#flow-performance .frame-card {
+    border: 1px solid #e0e3fa;
+    border-radius: 12px;
+    background: linear-gradient(155deg, #f0f1ff 0%, #f8f9ff 60%, #f6f7fe);
+    padding: 12px 12px 9px;
+    margin-bottom: 8px;
+}
+#flow-performance .pair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px }
+#flow-performance .metric { font-size: 12px; color: var(--muted); white-space: nowrap }
+#flow-performance .metric strong { font-size: 24px; font-weight: 600; color: #161a31; line-height: 1.3; letter-spacing: -0.8px }
+#flow-performance [data-field="fps"] { color: #494ad6 }
+#flow-performance .metric small { margin-left: 4px; font-size: 11px; font-weight: 500 }
+#flow-performance .plot {
+    position: relative;
+    margin: 10px 0 6px;
+    height: 67px;
+    border-bottom: 1px solid #d5dbee;
+    background: repeating-linear-gradient(to top, transparent 0 21px, #dfe3f365 21px 22px);
+    cursor: crosshair;
+}
+#flow-performance .plot svg { display: block; width: 100%; height: 100% }
+#flow-performance .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #616987; font-size: 11px }
+#flow-performance .cursor { position: absolute; inset-block: 0; border-left: 1px solid #262c55; pointer-events: none }
+#flow-performance output {
+    position: absolute;
+    top: -8px;
+    transform: translateX(-50%);
+    color: white;
+    background: #232840;
+    padding: 4px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+    pointer-events: none;
+    font-size: 11px;
+}
+#flow-performance output.over { background: #954008; color: white }
+#flow-performance .axis { color: var(--muted); font-size: 10.5px }
+#flow-performance .frame-card .axis > :last-child::before { content: ""; display: inline-block; width: 12px; border-top: 1px dashed #969eb6; margin: 0 4px 3px 0 }
+#flow-performance .slow > :first-child::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    display: inline-block;
+    border-radius: 2px;
+    margin: 0 6px 1px 0;
+    background: var(--orange);
+}
+
+#flow-performance .measure { display: flex; gap: 4px; align-items: center; color: var(--muted) }
+#flow-performance .measure button { min-height: 26px; width: 26px; border: 0; padding: 4px; color: #5559ce }
+#flow-performance .memory .pair { margin-bottom: 6px; gap: 20px }
+#flow-performance .memory .metric strong { font-size: 21px; letter-spacing: -0.5px }
+#flow-performance .trend { width: 100%; height: 26px; display: block; color: var(--teal); margin-top: 2px; border-bottom: 1px solid #edf0f6 }
+#flow-performance .memory .pair > :last-child .trend { color: var(--accent) }
+#flow-performance .trend path:first-child { fill: currentColor; fill-opacity: 0.11 }
+#flow-performance .trend path + path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round }
+#flow-performance .paint-total { margin-bottom: 6px; color: var(--muted) }
+#flow-performance [data-field="paint"] { font-size: 17px; font-weight: 600; color: #191e32 }
+#flow-performance .part { display: grid; grid-template-columns: 32px 1fr 68px; min-height: 25px; align-items: center; color: var(--muted) }
+#flow-performance .track { height: 6px; border-radius: 4px; background: #eef0f6; overflow: hidden }
+#flow-performance .track i { display: block; height: 100%; border-radius: inherit; background: var(--accent) }
+#flow-performance .part + .part i { background: var(--teal) }
+#flow-performance .part + .part + .part i { background: #8e9bb6 }
+#flow-performance .part [data-field] { text-align: right; color: #252a40; font-size: 12.5px }
+
+#flow-performance summary { list-style: none; border-radius: 5px }
+#flow-performance summary::-webkit-details-marker { display: none }
+#flow-performance summary .icon:last-child { height: 14px; width: 14px; color: #757e95; transition: transform 150ms ease }
+#flow-performance details[open] > summary .icon:last-child { transform: rotate(90deg) }
+#flow-performance .more summary { width: fit-content; color: #494ec3; min-height: 26px; font-size: 11.5px; margin-top: 2px; gap: 2px }
+#flow-performance .more summary .icon { color: inherit }
+#flow-performance .groups { padding: 0 var(--side) 12px }
+#flow-performance .group + .group { border-top: 1px solid var(--line) }
+#flow-performance .group summary { font-size: 13px; font-weight: 600; min-height: 48px }
+#flow-performance .group summary > .icon:first-child { color: #636e87 }
+#flow-performance summary [data-field] { margin-left: auto; font-size: 11.5px; color: var(--muted); font-weight: 500 }
+#flow-performance .body { padding: 0 0 13px }
+#flow-performance [data-field="level"] { max-width: 175px }
+
+@media (hover: hover) and (pointer: fine) {
+    #flow-performance button:enabled:hover { background: #f1f3fb; border-color: #c6cce1 }
+    #flow-performance #perf-record:enabled:hover { background: #4646d2 }
+    #flow-performance #perf-record.recording:enabled:hover { background: #ae3041 }
+    #flow-performance summary:hover { color: #4548c6 }
+}
+@media (prefers-reduced-motion: no-preference) {
+    #flow-performance button:enabled:active { transform: scale(0.97) }
+}
+@media (prefers-reduced-motion: reduce) {
+    #flow-performance summary .icon:last-child { transition: none }
+}

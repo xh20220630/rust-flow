@@ -6,3 +6,4 @@ description = "Platform-agnostic flow graph core: model, store, geometry, routin
 license = "Apache-2.0"
 
 [dependencies]
+serde = { version = "1", features = ["derive", "rc"] }

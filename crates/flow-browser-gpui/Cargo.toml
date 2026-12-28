@@ -6,5 +6,15 @@ description = "Concrete implementation of flow-ui-render's graphics interface fo
 license = "Apache-2.0"
 
 [dependencies]
+base64 = "0.23"
+flow-core = { path = "../flow-core" }
 flow-ui-render = { path = "../flow-ui-render" }
 gpui = "0.3.0"
+image = { version = "0.25", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2.130"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "CustomEvent", "EventTarget", "Performance"] }

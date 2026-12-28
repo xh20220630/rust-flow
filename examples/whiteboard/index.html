@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+    />
+    <title>Flow 白板 · Flow Studio</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%235b55ee'/%3E%3Cpath d='M9 23L14 9H24M12 16H20' stroke='white' fill='none' stroke-width='3'/%3E%3C/svg%3E"
+    />
+    <!--engine-->
+    <link rel="stylesheet" href="/ui/{{mode}}/app.css" />
+    <script>
+      window.EXCALIDRAW_ASSET_PATH = "/";
+    </script>
+    <script type="module" src="/ui/{{mode}}/app.js"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand">
+        <svg width="30" height="30" viewBox="0 0 32 32">
+          <rect width="32" height="32" rx="9" fill="#5b55ee" />
+          <path
+            d="M9 23L14 9H24M12 16H20"
+            stroke="white"
+            stroke-width="3"
+            fill="none"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          /></svg
+        >Flow 白板
+      </div>
+      <span id="draft"></span><span id="saved"></span>
+      <div class="switch" aria-label="画布渲染器">
+        <a id="flow">Flow <b>WebGPU</b></a
+        ><a id="original">原版 <b>Canvas 2D</b></a>
+      </div>
+      <a id="nodes">节点压测</a>
+      <button id="details" type="button">
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.9"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M3 4v16h18M6 14l5-6 4 4 6-8" /></svg
+        >性能对比
+      </button>
+      <a id="other"></a>
+    </header>
+    <section id="stressbar" hidden aria-label="压力测试">
+      <label
+        >规模
+        <select id="scale" aria-label="元素数量">
+          <option value="1200">1,200 混合元素</option>
+          <option value="10000">1 万节点</option>
+          <option value="50000">5 万节点</option>
+          <option value="100000">10 万节点</option>
+        </select></label
+      >
+      <div id="views"><button id="overview">全景</button><button id="detail">局部</button></div>
+      <span id="density"></span><span id="live"></span>
+      <button id="run" disabled>运行压测</button>
+    </section>
+    <main id="root"><div class="loading">正在准备画布…</div></main>
+    <dialog id="diagnostics">
+      <form method="dialog"><button aria-label="关闭">×</button></form>
+      <h2>画布性能对比</h2>
+      <div id="current"></div>
+      <div id="samples"></div>
+      <div id="report"></div>
+      <p id="about">
+        两版共用 Excalidraw 0.18.1 的工具、笔迹与文字排版。Flow 使用 Rust 和 WebGPU 合成图形，原版使用
+        Canvas 2D。切换渲染器会重新打开当前草稿。
+      </p>
+      <a id="stress">打开独立压力画布 ↗</a>
+    </dialog>
+  </body>
+</html>

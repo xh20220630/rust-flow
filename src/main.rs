@@ -1,60 +1,39 @@
-
 #![cfg_attr(target_family = "wasm", no_main)]
 
-use gpui::{
-    div, prelude::*, rgb,
-    App, Context, Window, WindowOptions,
-};
+#[cfg(target_family = "wasm")]
+mod wgpu_content;
+#[cfg(target_family = "wasm")]
+mod wgpu_preview;
 
+use flow_browser_gpui::FlowStudio;
+use gpui::{App, AppContext, Bounds, TaskExt, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 
-use gpui::TaskExt;
-
-struct HelloWorld;
-
-impl Render for HelloWorld {
-    fn render(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(0xf4f5f7))
-            .text_color(rgb(0x18181b))
-            .font_family("IBM Plex Sans")
-            .text_xl()
-            .child("Hello, GPUI Web!")
-    }
-}
-
-#[cfg(target_family = "wasm")]
-fn load_fonts(cx: &App) {
+fn load_fonts(system: &gpui::TextSystem) {
     use std::borrow::Cow;
 
-    cx.text_system()
+    system
         .add_fonts(vec![
-            Cow::Borrowed(
-                include_bytes!(
-                    "../assets/fonts/IBMPlexSans-Regular.ttf"
-                ).as_slice()
-            ),
+            Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansSC-Regular.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansArabic.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../assets/fonts/NotoSansHebrew.ttf").as_slice()),
         ])
         .expect("Failed to load fonts");
 }
 
 fn run_app() {
     application().run(|cx: &mut App| {
+        load_fonts(cx.text_system());
 
-        #[cfg(target_family = "wasm")]
-        load_fonts(cx);
-
+        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
         cx.open_window(
-            WindowOptions::default(),
-            |_, cx| cx.new(|_| HelloWorld),
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                focus: true,
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| FlowStudio::new(window, cx)),
         )
         .detach_and_log_err(cx);
 
@@ -72,5 +51,9 @@ fn main() {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     gpui_platform::web_init();
+    if wgpu_preview::requested() {
+        return;
+    }
+    flow_web_sdk::ensure_linked();
     run_app();
 }

@@ -4,9 +4,39 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+flow-browser-gpui = { path = "crates/flow-browser-gpui" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+flow-render-wgpu = { path = "crates/flow-render-wgpu" }
+flow-core = { path = "crates/flow-core" }
+flow-ui-render = { path = "crates/flow-ui-render" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "HtmlCanvasElement"] }
 wasm-bindgen = "0.2.130"
+flow-web-sdk = { path = "crates/flow-web-sdk" }
 
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "examples/whiteboard"]
+
+# 优化图索引和路由、画布布局、文字整形和栅格化、路径描边及 GPU 提交，保留开发断言和调试信息。
+[profile.dev.package]
+rust-flow = { opt-level = 2 }
+flow-core = { opt-level = 2 }
+flow-render-wgpu = { opt-level = 2 }
+flow-browser-gpui = { opt-level = 2 }
+flow-ui-render = { opt-level = 2 }
+gpui = { opt-level = 2 }
+gpui_platform_web = { opt-level = 2 }
+gpui_renderer_wgpu = { opt-level = 2 }
+lyon_path = { opt-level = 2 }
+taffy = { opt-level = 2 }
+cosmic-text = { opt-level = 2 }
+harfrust = { opt-level = 2 }
+read-fonts = { opt-level = 2 }
+skrifa = { opt-level = 2 }
+swash = { opt-level = 2 }
+zeno = { opt-level = 2 }
+tiny-skia-path = { opt-level = 2 }

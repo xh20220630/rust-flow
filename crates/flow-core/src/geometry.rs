@@ -8,7 +8,7 @@
 use std::ops::{Add, Mul, Sub};
 
 /// A point in flow space or screen space.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Point {
     pub x: f32,
     pub y: f32,
@@ -74,7 +74,7 @@ impl From<(f32, f32)> for Point {
 }
 
 /// A width and a height.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Size {
     pub width: f32,
     pub height: f32,
@@ -104,7 +104,7 @@ impl Mul<f32> for Size {
 }
 
 /// An axis-aligned rectangle, positioned by its top-left corner.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub origin: Point,
     pub size: Size,

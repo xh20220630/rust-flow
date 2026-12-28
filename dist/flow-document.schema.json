@@ -1,0 +1,637 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Flow Studio 画布 v1",
+  "description": "节点与连线引用使用数值 ID。端口归属、方向、数据类型、连接上限、资源引用及渲染树由引擎在替换画布前校验。",
+  "type": "object",
+  "properties": {
+    "format": { "const": "flow-studio" },
+    "version": { "const": 1 },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "zoom": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 3
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "zoom"
+      ],
+      "additionalProperties": false
+    },
+    "nodes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/node" }
+    },
+    "edges": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/edge" }
+    },
+    "nodeTypes": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/definition" },
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+      }
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "contentEncoding": "base64"
+      }
+    },
+    "selection": {
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "uniqueItems": true
+        },
+        "edges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "nodes",
+        "edges"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "viewport",
+    "nodes",
+    "edges"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740990
+    },
+    "kind": {
+      "enum": [
+        "trigger",
+        "action",
+        "ai",
+        "logic",
+        "output",
+        "note"
+      ]
+    },
+    "port": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S+$"
+        },
+        "direction": {
+          "enum": [
+            "input",
+            "output"
+          ]
+        },
+        "side": {
+          "enum": [
+            "top",
+            "right",
+            "bottom",
+            "left"
+          ]
+        },
+        "offset": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "dataType": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^\\S+$"
+            },
+            { "type": "null" }
+          ]
+        },
+        "maxConnections": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "direction",
+        "side",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "definition": {
+      "type": "object",
+      "properties": {
+        "baseKind": { "$ref": "#/$defs/kind" },
+        "ports": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "$ref": "#/$defs/port" }
+            },
+            { "type": "null" }
+          ]
+        },
+        "template": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+            },
+            { "type": "null" }
+          ]
+        },
+        "badge": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4
+            },
+            { "type": "null" }
+          ]
+        },
+        "category": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            { "type": "null" }
+          ]
+        },
+        "accent": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16777215
+            },
+            { "type": "null" }
+          ]
+        },
+        "tint": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16777215
+            },
+            { "type": "null" }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 2000
+        },
+        "height": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 2000
+        },
+        "defaultTitle": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "defaultDetail": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": [
+        "baseKind",
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "node": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "maxLength": 64
+        },
+        "type": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+        },
+        "kind": { "$ref": "#/$defs/kind" },
+        "title": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "detail": { "type": "string" },
+        "position": {
+          "type": "object",
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false
+        },
+        "size": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "number",
+              "minimum": 40,
+              "maximum": 2000
+            },
+            "height": {
+              "type": "number",
+              "minimum": 40,
+              "maximum": 2000
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
+        },
+        "style": {
+          "type": "object",
+          "properties": {
+            "badge": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4
+                },
+                { "type": "null" }
+              ]
+            },
+            "category": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                { "type": "null" }
+              ]
+            },
+            "accent": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16777215
+                },
+                { "type": "null" }
+              ]
+            },
+            "tint": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16777215
+                },
+                { "type": "null" }
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "ports": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/port" }
+        },
+        "template": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "template": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                },
+                "props": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 4096
+                  },
+                  "maxProperties": 64
+                }
+              },
+              "required": [
+                "template",
+                "props"
+              ],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "renderSpec": { "$ref": "#/$defs/renderSpec" },
+        "stressCard": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2559
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "detail",
+        "position",
+        "size",
+        "ports"
+      ],
+      "additionalProperties": false,
+      "if": { "required": ["template"], "properties": { "template": { "type": "object" } } },
+      "then": { "required": ["renderSpec"], "not": { "required": ["stressCard"] } },
+      "else": { "not": { "required": ["renderSpec"] } },
+      "dependentRequired": {
+        "alias": [
+          "type"
+        ],
+        "type": [
+          "alias"
+        ]
+      }
+    },
+    "edge": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "source": { "$ref": "#/$defs/id" },
+        "sourcePort": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S+$"
+        },
+        "target": { "$ref": "#/$defs/id" },
+        "targetPort": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S+$"
+        },
+        "label": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "sourcePort",
+        "target",
+        "targetPort"
+      ],
+      "additionalProperties": false
+    },
+    "rgba": {
+      "type": "object",
+      "properties": {
+        "r": {"type":"number","minimum":0,"maximum":1},
+        "g": {"type":"number","minimum":0,"maximum":1},
+        "b": {"type":"number","minimum":0,"maximum":1},
+        "a": {"type":"number","minimum":0,"maximum":1}
+      },
+      "required": ["r","g","b","a"],
+      "additionalProperties": false
+    },
+    "sides": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},
+    "bounds": {
+      "type": "object",
+      "properties": {
+        "x": {"type":"number"},
+        "y": {"type":"number"},
+        "width": {"type":"number"},
+        "height": {"type":"number"}
+      },
+      "required": ["x","y","width","height"],
+      "additionalProperties": false
+    },
+    "renderStyle": {
+      "type": "object",
+      "properties": {
+        "display": {"enum":["block","flex","none",null]},
+        "flexDirection": {"enum":["row","column",null]},
+        "alignItems": {"enum":["flex-start","center","flex-end","stretch",null]},
+        "justifyContent": {"enum":["flex-start","center","flex-end","space-between","space-around",null]},
+        "gap": {"type":["number","null"]},
+        "width": {"type":["number","string","null"]},
+        "height": {"type":["number","string","null"]},
+        "flexGrow": {"type":["number","null"]},
+        "flexShrink": {"type":["number","null"]},
+        "flexBasis": {"type":["number","string","null"]},
+        "padding": {"anyOf":[{"$ref":"#/$defs/sides"},{"type":"null"}]},
+        "margin": {"anyOf":[{"$ref":"#/$defs/sides"},{"type":"null"}]},
+        "borderWidth": {"type":["number","null"]},
+        "borderColor": {"anyOf":[{"$ref":"#/$defs/rgba"},{"type":"null"}]},
+        "borderRadius": {"anyOf":[{"$ref":"#/$defs/sides"},{"type":"null"}]},
+        "backgroundColor": {"anyOf":[{"$ref":"#/$defs/rgba"},{"type":"null"}]},
+        "color": {"anyOf":[{"$ref":"#/$defs/rgba"},{"type":"null"}]},
+        "fontSize": {"type":["number","null"]},
+        "lineHeight": {"type":["number","null"]},
+        "textAlign": {"enum":["left","center","right",null]},
+        "whiteSpace": {"enum":["normal","nowrap",null]},
+        "objectFit": {"anyOf":[{"enum":["fill","contain","cover","none","scale-down"]},{"type":"null"}]}
+      },
+      "additionalProperties": false
+    },
+    "vnode": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const":"box"},
+            "style": {"$ref":"#/$defs/renderStyle"},
+            "children": {"type":"array","items":{"$ref":"#/$defs/vnode"}}
+          },
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"kind":{"const":"text"},"text":{"type":"string"},"style":{"$ref":"#/$defs/renderStyle"}},
+          "required": ["kind","text"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const":"image"},
+            "assetId": {"type":"string","minLength":1,"maxLength":128},
+            "style": {"$ref":"#/$defs/renderStyle"}
+          },
+          "required": ["kind","assetId"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "op": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const":"group"},
+            "bounds": {"$ref":"#/$defs/bounds"},
+            "clip": {"type":"boolean"},
+            "children": {"type":"array","items":{"$ref":"#/$defs/op"}}
+          },
+          "required": ["kind","bounds"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const":"rect"},
+            "bounds": {"$ref":"#/$defs/bounds"},
+            "radii": {"$ref":"#/$defs/sides"},
+            "fill": {"anyOf":[{"$ref":"#/$defs/rgba"},{"type":"null"}]},
+            "stroke": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {"width":{"type":"number"},"color":{"$ref":"#/$defs/rgba"}},
+                  "required": ["width","color"],
+                  "additionalProperties": false
+                },
+                {"type":"null"}
+              ]
+            }
+          },
+          "required": ["kind","bounds"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const":"image"},
+            "bounds": {"$ref":"#/$defs/bounds"},
+            "radii": {"$ref":"#/$defs/sides"},
+            "assetId": {"type":"string","minLength":1,"maxLength":128},
+            "fit": {"enum":["fill","contain","cover","none","scale-down"]}
+          },
+          "required": ["kind","bounds","assetId","fit"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const":"text"},
+            "bounds": {"$ref":"#/$defs/bounds"},
+            "text": {"type":"string"},
+            "fontSize": {"type":"number"},
+            "fontWeight": {"type":"integer"},
+            "color": {"$ref":"#/$defs/rgba"}
+          },
+          "required": ["kind","bounds","text","fontSize","color"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "renderSpec": {
+      "description": "v1 DOM 绘制指令或 v2 VNode 树。具体字段由 NodeRenderSpec.validate 校验。",
+      "type": "object",
+      "properties": {
+        "version": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "width": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 2000
+        },
+        "height": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 2000
+        },
+        "tree": {
+          "anyOf": [
+            { "$ref": "#/$defs/vnode" },
+            { "type": "null" }
+          ]
+        },
+        "ops": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/op" }
+        }
+      },
+      "required": [
+        "version",
+        "width",
+        "height"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "version": { "const": 1 },
+            "tree": { "type": "null" }
+          },
+          "required": [
+            "ops"
+          ]
+        },
+        {
+          "properties": {
+            "version": { "const": 2 },
+            "tree": { "type": "object" },
+            "ops": { "maxItems": 0 }
+          },
+          "required": [
+            "tree"
+          ]
+        }
+      ]
+    }
+  }
+}

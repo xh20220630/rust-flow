@@ -1,54 +1,50 @@
-//! The drawing interface a host platform implements.
+//! 宿主平台实现的绘制接口。
 //!
-//! This is the contract between the abstraction layer and a concrete backend
-//! such as `flow-browser-gpui`. Everything here is expressed in **screen
-//! space**: the caller has already applied the viewport transform, decided what
-//! is visible and routed every edge, so an implementation only has to map these
-//! calls onto whatever its platform offers.
+//! 这是抽象层与具体后端（例如 `flow-browser-gpui`）之间的契约。这里的所有
+//! 坐标都位于**屏幕空间**：调用方已经应用视口变换、决定可见性并完成边路由，
+//! 实现只需要把这些调用映射到平台提供的能力。
 //!
-//! Implementations must treat these as paint operations for the current frame;
-//! they do not need to retain anything.
+//! 实现必须把这些调用视为当前帧的绘制操作，无需保留任何状态。
 //!
-//! # Adding methods
+//! # 新增方法
 //!
-//! Every method added here must be implementable on every target platform
-//! (canvas, native immediate mode, SVG export). Prefer composing simple shapes
-//! over platform features: a dashed line, for instance, is better expressed by
-//! emitting several segments than by adding a dash parameter.
+//! 在这里新增的每个方法都必须能在所有目标平台（Canvas、原生即时模式、SVG
+//! 导出）上实现。优先组合简单图形，而不是依赖平台特性。例如，虚线应该通过
+//! 输出多段线来实现，而不是添加一个虚线参数。
 
 use flow_core::{Point, Rect};
 
 use crate::color::Color;
 
-/// A minimal immediate-mode drawing interface.
+/// 最小化的即时模式绘制接口。
 pub trait Graphics {
-    /// Fills a rectangle with optional rounded corners.
+    /// 填充一个可选圆角的矩形。
     ///
-    /// `radius` is clamped by the implementation to half the shorter side.
+    /// 实现应将 `radius` 限制为较短边的一半。
     fn fill_rect(&mut self, rect: Rect, radius: f32, color: Color);
 
-    /// Outlines a rectangle with optional rounded corners.
+    /// 描边一个可选圆角的矩形。
     fn stroke_rect(&mut self, rect: Rect, radius: f32, width: f32, color: Color);
 
-    /// Fills a circle.
+    /// 填充一个圆。
     fn fill_circle(&mut self, center: Point, radius: f32, color: Color);
 
-    /// Outlines a circle.
+    /// 描边一个圆。
     fn stroke_circle(&mut self, center: Point, radius: f32, width: f32, color: Color);
 
-    /// Fills a closed polygon. Fewer than three points draws nothing.
+    /// 填充一个闭合多边形。点数少于三个时不绘制。
     fn fill_polygon(&mut self, points: &[Point], color: Color);
 
-    /// Strokes a single straight segment.
+    /// 描边一条直线段。
     fn stroke_line(&mut self, from: Point, to: Point, width: f32, color: Color);
 
-    /// Strokes an open polyline. Fewer than two points draws nothing.
+    /// 描边一条开放折线。点数少于两个时不绘制。
     fn stroke_polyline(&mut self, points: &[Point], width: f32, color: Color);
 
-    /// Strokes a cubic bezier from `from` to `to` with two control points.
+    /// 使用两个控制点，从 `from` 到 `to` 描边一条三次贝塞尔曲线。
     ///
-    /// Curves are pervasive in flow diagrams (every edge is one), so this gets a
-    /// dedicated method instead of forcing implementations to flatten it.
+    /// 曲线在流程图中非常常见（每条边都是曲线），因此为它提供专门的方法，
+    /// 避免强制实现方自行展平曲线。
     fn stroke_cubic(
         &mut self,
         from: Point,
