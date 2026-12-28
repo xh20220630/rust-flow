@@ -10,7 +10,7 @@ gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 flow-render-wgpu = { path = "crates/flow-render-wgpu" }
-flow-core = { path = "crates/flow-core" }
+flow-core = { package = "flow-design-core", path = "crates/flow-core" }
 flow-ui-render = { path = "crates/flow-ui-render" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 wasm-bindgen-futures = "0.4"
@@ -24,7 +24,7 @@ members = ["crates/*", "examples/whiteboard"]
 # 优化图索引和路由、画布布局、文字整形和栅格化、路径描边及 GPU 提交，保留开发断言和调试信息。
 [profile.dev.package]
 rust-flow = { opt-level = 2 }
-flow-core = { opt-level = 2 }
+flow-design-core = { opt-level = 2 }
 flow-render-wgpu = { opt-level = 2 }
 flow-browser-gpui = { opt-level = 2 }
 flow-ui-render = { opt-level = 2 }

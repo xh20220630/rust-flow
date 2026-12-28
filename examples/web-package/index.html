@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rust-canvas-engine · Web 接入示例</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing: border-box }
+    body { margin:0; display:grid; grid-template-rows:auto 1fr auto; height:100dvh; font:14px system-ui,sans-serif; color:#1e2540 }
+    header,footer,nav,button { display:flex;align-items:center;gap:12px }
+    header,footer { padding:16px 24px; flex-wrap:wrap; border-bottom:1px solid #dce1eb }
+    svg { width:34px; height:34px; color:#5854de }
+    h1 { margin:0; font-size:20px; letter-spacing:-0.5px }
+    .name { color:#69718a; padding-left:14px; border-left:1px solid #dddfea }
+    nav { margin-left:auto; gap:6px }
+    button,select { font:inherit; cursor:pointer; border:1px solid #dce1eb; background:#fff; color:inherit; padding:7px 11px; border-radius:7px; height:36px }
+    button:hover { background:#f0f1ff }
+    #fit { background:#5656d9; color:white; border:0; padding:0 15px }
+    #fit:hover { background:#4746c0 }
+    main { min-height:0; position:relative; overflow:hidden }
+    #flow { position:absolute; inset:0 }
+    footer { font-size:13px; border-top:1px solid #dce1eb; color:#66718c; padding-block:11px }
+    #status { margin-right:auto; color:#226458; font-weight:500 }
+    #zoom { font-variant-numeric:tabular-nums; min-width:50px; text-align:center }
+    @media(max-width:680px){header,footer{padding:12px} nav{margin:0; width:100%} #fit{margin-left:auto} .tips{display:none}}
+  </style>
+</head>
+<body>
+  <header>
+    <svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="currentColor"/><path stroke="white" stroke-width="2" d="M8 18h5q4 0 4-4t4-4h6M17 15v7q0 4 4 4h6"/><g fill="white"><circle cx="9" cy="18" r="3.5"/><circle cx="26" cy="10" r="3.5"/><circle cx="26" cy="26" r="3.5"/></g></svg>
+    <h1>rust-canvas-engine</h1><span class="name">工单分流</span>
+    <nav>
+      <select id="backend" aria-label="渲染后端"><option value="auto">自动选择</option><option value="webgpu">WebGPU</option><option value="canvas2d">Canvas 2D</option></select>
+      <button id="out" aria-label="缩小">−</button><span id="zoom"></span><button id="in" aria-label="放大">+</button>
+      <button id="fit">适应画布</button>
+    </nav>
+  </header>
+  <main><div id="flow"></div></main>
+  <footer><span id="status" role="status">正在加载引擎…</span><span class="tips">拖动节点 · 拖动空白处平移 · 滚轮缩放</span></footer>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

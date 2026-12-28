@@ -1,5 +1,5 @@
 [package]
-name = "flow-core"
+name = "flow-design-core"
 version = "0.1.0"
 edition = "2024"
 description = "Platform-agnostic flow graph core: model, store, geometry, routing and connection rules"

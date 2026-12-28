@@ -1,0 +1,30 @@
+{
+  "name": "rust-canvas-engine",
+  "version": "0.1.1",
+  "description": "Embeddable Rust flow diagrams for the web, powered by WebAssembly and WebGPU",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xh20220630/rust-flow.git",
+    "directory": "packages/core"
+  },
+  "keywords": ["flowchart", "diagram", "canvas", "webgpu", "wasm"],
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    },
+    "./binding": "./binding.js"
+  },
+  "sideEffects": false,
+  "files": ["index.js", "index.d.ts", "binding.js", "engine.js", "LICENSE-APACHE", "README.md"],
+  "publishConfig": { "access": "public" },
+  "scripts": {
+    "prepack": "node build.mjs",
+    "test": "node --test test.mjs"
+  }
+}

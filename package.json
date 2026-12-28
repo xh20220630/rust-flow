@@ -1,0 +1,16 @@
+{
+  "name": "rust-canvas-engine-workspace",
+  "private": true,
+  "workspaces": [
+    "packages/core",
+    "packages/react",
+    "packages/vue"
+  ],
+  "scripts": {
+    "build:core": "node packages/core/build.mjs",
+    "pack:web": "node scripts/pack-web.mjs",
+    "release:web": "gh workflow run publish-npm.yml --repo xh20220630/rust-flow --ref master",
+    "test:core": "node --test packages/core/test.mjs",
+    "test:frameworks": "node scripts/check-frameworks.mjs"
+  }
+}

@@ -1,0 +1,27 @@
+[package]
+name = "flow-design"
+version = "0.1.0"
+edition = "2024"
+description = "Embeddable Rust flow graph engine with incremental scenes and optional wgpu rendering"
+license = "Apache-2.0"
+repository = "https://github.com/xh20220630/rust-flow"
+keywords = ["flowchart", "canvas", "graph", "wgpu", "wasm"]
+categories = ["graphics", "rendering", "wasm"]
+include = ["src/**", "tests/**", "examples/**", "README.md", "LICENSE-APACHE"]
+
+[features]
+default = ["scene"]
+scene = ["dep:flow-ui-render"]
+wgpu = ["scene", "dep:flow-render-wgpu"]
+
+[dependencies]
+flow-core = { package = "flow-design-core", version = "0.1.0", path = "../flow-core" }
+flow-ui-render = { version = "0.1.0", path = "../flow-ui-render", optional = true }
+flow-render-wgpu = { version = "0.1.0", path = "../flow-render-wgpu", optional = true }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[[example]]
+name = "embed"
+required-features = ["scene"]

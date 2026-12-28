@@ -1,0 +1,69 @@
+name: Publish canvas packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'xh20220630/rust-flow' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the matching WASM toolchain
+        run: |
+          rustup show active-toolchain
+          version=$(node -p 'require("fs").readFileSync("Cargo.lock","utf8").match(/name = "wasm-bindgen"\s+version = "([^"]+)"/)[1]')
+          cargo install wasm-bindgen-cli --version "=$version" --locked
+      - name: Test and pack the public workspaces
+        run: |
+          cargo test --locked -p flow-web-canvas
+          npm run test:core
+          mkdir -p artifacts
+          npm pack --workspaces --pack-destination artifacts
+      - name: Verify the tarballs in React and Vue
+        working-directory: examples/frameworks
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages
+          path: artifacts/rust-canvas-engine-*.tgz
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-packages
+          path: artifacts
+      - run: node scripts/publish-web.mjs artifacts --publish

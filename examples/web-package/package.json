@@ -1,0 +1,18 @@
+{
+  "name": "rust-canvas-engine-web-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler main.ts && vite build",
+    "test": "node check.mjs"
+  },
+  "dependencies": {
+    "rust-canvas-engine": "^0.1.0"
+  },
+  "devDependencies": {
+    "vite": "7.3.8",
+    "typescript": "5.9.3",
+    "playwright-core": "1.57.0"
+  }
+}

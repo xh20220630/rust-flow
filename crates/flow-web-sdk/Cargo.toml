@@ -10,7 +10,7 @@ crate-type = ["rlib"]
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 flow-browser-gpui = { path = "../flow-browser-gpui" }
-flow-core = { path = "../flow-core" }
+flow-core = { package = "flow-design-core", path = "../flow-core" }
 flow-ui-render = { path = "../flow-ui-render" }
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Rust Canvas Engine · React 与 Vue</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        max-width: 1140px;
+        margin: auto;
+        padding: 36px 28px 50px;
+        background: #f5f7fa;
+        color: #182338;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 26px;
+        letter-spacing: -0.8px;
+      }
+      p {
+        margin: 6px 0 24px;
+        color: #59667a;
+      }
+      section {
+        background: white;
+        box-shadow: 0 3px 12px #2a3b5f08;
+        border-radius: 14px;
+        overflow: hidden;
+        border: 1px solid #dce2eb;
+        margin: 18px 0;
+        --tone: #3456cd;
+      }
+      #vue {
+        --tone: #087958;
+      }
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        padding: 14px 20px;
+        gap: 10px;
+        flex-wrap: wrap;
+        color: #65728a;
+        font-size: 13px;
+      }
+      h2 {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 18px;
+        color: #182338;
+      }
+      h2:before {
+        content: "";
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--tone);
+      }
+      header span {
+        margin-right: auto;
+      }
+      button,
+      select {
+        font: inherit;
+        padding: 7px 12px;
+        border: 1px solid #dce2eb;
+        color: #24324a;
+        background: white;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+      button:last-child {
+        background: var(--tone);
+        color: white;
+        border-color: transparent;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--tone);
+        filter: brightness(0.95);
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      section {
+        display: grid;
+        grid-template-rows: auto clamp(260px, 31vh, 358px) auto;
+      }
+      section .surface {
+        min-height: 0;
+        border-block: 1px solid #e1e7f0;
+      }
+      footer {
+        justify-content: space-between;
+        padding-block: 9px;
+        font-size: 12px;
+      }
+      output {
+        color: var(--tone);
+      }
+      @media (max-width: 640px) {
+        body {
+          padding: 20px 12px;
+        }
+        header {
+          padding: 12px;
+          gap: 6px;
+        }
+        header span {
+          width: calc(100% - 100px);
+        }
+        button,
+        select {
+          font-size: 12px;
+          padding: 6px 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Rust Canvas Engine</h1>
+    <p>两个组件各自维护一张流程图。拖动节点、滚轮缩放，或添加回访步骤，观察各自的数据变化。</p>
+    <section id="react"></section>
+    <section id="vue"></section>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

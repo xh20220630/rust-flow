@@ -6,11 +6,33 @@
 
 另有独立的[手绘白板示例](examples/whiteboard/README.md)，使用 Excalidraw 的编辑工具与 `flow-render-wgpu` 的图集绘制层，可切换原版 Canvas 2D 做[性能对照](docs/whiteboard-performance.md)。
 
+## 在 Web 项目中使用
+
+React 和 Vue 的 `RustCanvas` 组件共用核心 SDK。参见 [React 接入](packages/react/README.md)、[Vue 接入](packages/vue/README.md) 和[双画布示例](examples/frameworks)。在仓库根目录运行 `npm run test:frameworks` 可生成三个本地安装包和可直接打开的 `artifacts/rust-canvas-engine-demo.html`。框架包用于内置流程节点，手绘白板仍是独立应用。
+
+[`rust-canvas-engine` npm 包](packages/core/README.md)可独立挂载到网页中的一个容器。包里带有预编译 WASM 和 TypeScript 类型，宿主无需启动 Flow Studio。默认优先使用 WebGPU，初始化不可用时回退到 Canvas 2D。
+
+在 Web 项目根目录运行 `npm install rust-canvas-engine`。在页面中放置 `<div id="flow" style="height:480px"></div>`，再调用以下代码。
+
+```js
+import { createFlow } from "rust-canvas-engine";
+
+const flow = await createFlow(document.getElementById("flow"), {
+  nodes: [
+    { id: "a", title: "接收订单", kind: "trigger", position: { x: 0, y: 0 } },
+    { id: "b", title: "审核订单", position: { x: 320, y: 0 } }
+  ],
+  edges: [{ source: "a", target: "b" }]
+});
+```
+
+页面或组件卸载时调用 `flow.destroy()`。参见 [Vite 接入示例](examples/web-package/main.ts)和 [npm 打包与验证](docs/packaging.md#web-项目的-npm-包)。
+
 ## 当前已经具备
 
 - **独立 wgpu 画布预览**。运行 Trunk 后打开 [示例流程](http://127.0.0.1:8080/?renderer=wgpu)、[图文节点](http://127.0.0.1:8080/?renderer=wgpu&scene=custom) 或[压力图](http://127.0.0.1:8080/?renderer=wgpu&scene=stress)。可打开编辑器导出的 JSON 并观察拖动、平移和缩放时的 GPU 写入量。默认编辑器继续使用 GPUI。适用范围和原生接入见 [wgpu 后端说明](docs/wgpu-renderer.md)。
 
-- **流程文档与路由**：`flow-core` 提供节点、边、稳定的 `NodeId`/`EdgeId`、变更 revision、索引化查询和按端口方向计算的三次贝塞尔路由。
+- **流程文档与路由**。`flow-design-core` 提供节点、边、稳定的 `NodeId`/`EdgeId`、变更 revision、索引化查询和按端口方向计算的三次贝塞尔路由。
 - **增量场景缓存**。文档保留最近的变更和每个节点的邻接边。局部移动只检查相关边，修改标题不重新计算路由。空间网格加速视口裁剪、框选和指针命中，大范围视图直接扫描连续数组。
 - **React Flow 风格视口**：`Viewport { x, y, zoom }` 使用 `screen = flow * zoom + pan`，支持以指针为锚点缩放、fit-view 和滚轮平移。
 - **画布交互**：拖动空白平移、节点拖动、Shift 多选与框选、边命中、Ctrl/Cmd + 滚轮缩放、Fit、添加步骤、删除、压力场景切换。
@@ -103,7 +125,9 @@ console.log(sdk.getGraph());
 
 | crate | 职责 |
 |---|---|
-| [`flow-core`](crates/flow-core/src/lib.rs) | 平台无关的文档、节点/边 ID、几何、路由、空间查询基础 |
+| [`flow-design`](crates/flow-design/src/lib.rs) | 供宿主使用的 Rust 引擎入口，按特性导出下列三个组件 |
+| [`flow-web-canvas`](crates/flow-web-canvas/src/lib.rs) | `rust-canvas-engine` npm 包的 WASM 入口，使用独立画布，提供 WebGPU 与 Canvas 2D 绘制 |
+| [`flow-design-core`](crates/flow-core/src/lib.rs) | 平台无关的文档、节点/边 ID、几何、路由、空间查询基础 |
 | [`flow-ui-render`](crates/flow-ui-render/src/lib.rs) | 增量 `SceneCache`、`Viewport`、`Selection`、命中测试、主题、VNode 渲染树模型与校验；无 GPU/窗口依赖 |
 | [共享渲染树布局](crates/flow-ui-render/src/node_layout.rs) | GPUI 和 wgpu 共用 Taffy Flexbox、文字测量与换行规则 |
 | [`flow-render-wgpu`](crates/flow-render-wgpu/src/lib.rs) | 独立画布、图元实例、图文纹理图集及局部缓冲区更新 |

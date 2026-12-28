@@ -1,0 +1,27 @@
+{
+  "name": "rust-canvas-engine-framework-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "dev": "vite",
+    "test": "node check.mjs"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "vue": "3.5.22",
+    "rust-canvas-engine": "file:../../artifacts/rust-canvas-engine-0.1.1.tgz",
+    "rust-canvas-engine-react": "file:../../artifacts/rust-canvas-engine-react-0.1.0.tgz",
+    "rust-canvas-engine-vue": "file:../../artifacts/rust-canvas-engine-vue-0.1.0.tgz"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.24",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-vue": "6.0.1",
+    "vue-tsc": "3.1.4",
+    "vite": "7.3.8",
+    "typescript": "5.9.3",
+    "playwright-core": "1.57.0"
+  }
+}

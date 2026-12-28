@@ -1,2 +1,7 @@
 /target
 /dist/
+/artifacts/rust-canvas-engine-*.tgz
+/artifacts/rust-canvas-engine-demo.html
+/node_modules/
+/packages/*/node_modules/
+/packages/*/LICENSE-APACHE

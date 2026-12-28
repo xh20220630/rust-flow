@@ -1,0 +1,40 @@
+{
+  "name": "rust-canvas-engine-vue",
+  "version": "0.1.0",
+  "description": "Vue 3 bindings for rust-canvas-engine with WebAssembly and WebGPU",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xh20220630/rust-flow.git",
+    "directory": "packages/vue"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    }
+  },
+  "sideEffects": false,
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md",
+    "LICENSE-APACHE"
+  ],
+  "dependencies": {
+    "rust-canvas-engine": "^0.1.1"
+  },
+  "peerDependencies": {
+    "vue": "^3.3.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "node ../license.mjs"
+  }
+}

@@ -7,7 +7,7 @@ license = "Apache-2.0"
 
 [dependencies]
 taffy = "0.16.1"
-flow-core = { path = "../flow-core" }
+flow-core = { package = "flow-design-core", path = "../flow-core" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

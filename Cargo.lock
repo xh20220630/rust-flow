@@ -1361,7 +1361,7 @@ name = "flow-browser-gpui"
 version = "0.1.0"
 dependencies = [
  "base64",
- "flow-core",
+ "flow-design-core",
  "flow-ui-render",
  "gpui",
  "image",
@@ -1373,7 +1373,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "flow-core"
+name = "flow-design"
+version = "0.1.0"
+dependencies = [
+ "flow-design-core",
+ "flow-render-wgpu",
+ "flow-ui-render",
+]
+
+[[package]]
+name = "flow-design-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -1384,7 +1393,7 @@ name = "flow-render-wgpu"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "flow-core",
+ "flow-design-core",
  "flow-ui-render",
  "pollster",
  "wgpu",
@@ -1394,10 +1403,22 @@ dependencies = [
 name = "flow-ui-render"
 version = "0.1.0"
 dependencies = [
- "flow-core",
+ "flow-design-core",
  "serde",
  "serde_json",
  "taffy",
+]
+
+[[package]]
+name = "flow-web-canvas"
+version = "0.1.1"
+dependencies = [
+ "flow-design",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -1405,7 +1426,7 @@ name = "flow-web-sdk"
 version = "0.1.0"
 dependencies = [
  "flow-browser-gpui",
- "flow-core",
+ "flow-design-core",
  "flow-ui-render",
  "js-sys",
  "serde",
@@ -4241,7 +4262,7 @@ name = "rust-flow"
 version = "0.1.0"
 dependencies = [
  "flow-browser-gpui",
- "flow-core",
+ "flow-design-core",
  "flow-render-wgpu",
  "flow-ui-render",
  "flow-web-sdk",
