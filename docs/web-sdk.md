@@ -290,13 +290,13 @@ JS 代码
 
 ## 自定义拓扑画布
 
-`rust-canvas-engine@0.2.0-dlab.11` 提供 `createScene({ ownerDocument, signal, renderer })`，供使用自定义设备、路径、选区和手势的编辑器调用。宿主负责把 `scene.canvas` 插入对应文档。每张画布有独立的图集和实例，WASM 编译结果共享。
+`rust-canvas-engine@0.2.0-dlab.13` 提供 `createScene({ ownerDocument, signal, renderer })`，供使用自定义设备、路径、选区和手势的编辑器调用。宿主负责把 `scene.canvas` 插入对应文档。每张画布有独立的图集和实例，WASM 编译结果共享。
 
-1. 默认使用 `auto`。非安全上下文或无 WebGPU 时直接选择 Canvas 2D。WebGPU 初始化失败时使用新画布创建 2D 上下文，避免复用已绑定其他上下文的画布。可用 `scene.renderer` 或画布的 `data-renderer` 查看实际后端。初始化完成后后端固定。取消、WASM 加载失败或指定后端不可用会拒绝 Promise。
+1. 默认使用 `auto`。非安全上下文或无 WebGPU 时直接选择 WebGL2。WebGPU 初始化失败时用新画布创建 WebGL2 上下文。两种 GPU 后端都不可用时向宿主报告初始化失败。自定义场景没有屏幕 Canvas 2D 后端。可用 `scene.renderer` 或画布的 `data-renderer` 查看实际后端。初始化完成后后端固定。取消、WASM 加载失败或指定后端不可用会拒绝 Promise。
 2. 用 `texture(key, width, height, paint, density)` 在离屏图集写入图片或字形。尺寸使用 CSS 像素，默认采样倍率为 2。相同键只绘制一次，内容和字体变化时要更换键。传入可安全绘制和导出的同源或已授权跨域图片。
 3. 调用 `sprite` 放置图块，调用 `path` 绘制线段或三次曲线，宽度和虚线间距按世界坐标设置。图元按层号和首次插入顺序绘制。同一个键会更新原实例，`remove` 只删除实例。
 4. 在帧回调中提交 `draw({width, height, x, y, zoom, dpr})`。画布左上角为屏幕原点，世界坐标乘以 zoom 再加上 x、y。暂时不可用时返回 null，宿主可下一帧重试。返回值中的 instances 是本次提交的实例数，局部更新时只统计重绘区域。
-5. 两个后端共用 Rust 维护的图元、拓扑索引和相机。相机不变且变更范围不超过半屏时，按图层顺序重新绘制相交的图元。WebGPU 按行上传新增图集内容，在一千万物理像素以内保留缓存纹理。Canvas 2D 直接裁切离屏图集，在原位图内清除并重画变更区域，无需上传几何或读回图集像素。
+5. 两个后端共用 Rust 维护的拓扑索引、相机、wgpu 图集和着色器，只上传新增图集行。画布不超过一千万物理像素时保留缓存纹理，相机不变且变更范围不超过半屏时只重画受影响区域。WebGPU 直接将缓存复制到表面。WebGL2 使用实例顶点属性，将缓存作为纹理绘制到表面。两者均无需将画面读回主线程。
 6. 图集最多六页，每页 2048 × 2048。移除实例不会立刻回收共享图块。内容批量变化时使用 `clear()`，之后重新提交图块和实例。容量不足会抛出 RangeError。离开页面调用 `destroy()` 或取消挂载信号。两者均可重复执行。
 
 ```js
@@ -323,7 +323,7 @@ async function mountLabel(host, signal) {
 }
 ```
 
-需要固定后端时传入 `renderer` 为 `"canvas2d"` 或 `"webgpu"`。原有的 `createGpuScene(canvas, { signal })` 只接受未绑定其他上下文的画布，仍要求 WebGPU。内置卡片继续使用 `createFlow` 或 `createCanvas2DRenderer(context, { signal })`，后者需要手动调用 `free()`。
+需要固定后端时传入 `renderer` 为 `"webgl2"` 或 `"webgpu"`。原有的 `createGpuScene(canvas, { signal })` 只接受未绑定其他上下文的画布，仍要求 WebGPU。内置卡片继续使用 `createFlow` 或 `createCanvas2DRenderer(context, { signal })`，后者需要手动调用 `free()`。
 
 ### 自定义拓扑交互
 

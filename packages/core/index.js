@@ -32,19 +32,19 @@ export async function createGpuScene(canvas, { signal } = {}) {
   if (!globalThis.navigator?.gpu) throw new Error("当前环境未提供 WebGPU");
   const { GpuScene } = await loadRuntime();
   signal?.throwIfAborted();
-  const gpu = await GpuScene.create(canvas);
+  const gpu = await GpuScene.create(canvas, false);
   return attachScene(canvas, gpu, signal);
 }
 
 /**
- * 为自定义图元选择渲染后端并返回尚未挂载的画布。auto 在非安全上下文、缺少
- * WebGPU 或申请设备失败时使用 Canvas 2D。显式选择 WebGPU 时仍向宿主报告错误。
- * WASM 加载和取消错误必须原样传出，避免在已卸载的页面重新创建场景。
+ * 为自定义拓扑选择 GPU 后端。仅 SDK 判断安全上下文。auto 在无法使用 WebGPU 时
+ * 换一张画布申请 WebGL2，避免复用已经绑定了 webgpu 上下文的画布。
+ * 显式指定的后端、取消请求和 WASM 加载失败均向调用方报告，不触发自动重试。
  */
 export async function createScene({ ownerDocument = globalThis.document, renderer = "auto", signal } = {}) {
   signal?.throwIfAborted();
   if (!ownerDocument?.createElement) throw new TypeError("需要画布所属的 Document");
-  if (!["auto", "webgpu", "canvas2d"].includes(renderer)) throw new TypeError("未知的渲染后端");
+  if (!["auto", "webgpu", "webgl2"].includes(renderer)) throw new TypeError("未知的渲染后端");
   if (renderer === "webgpu") return createGpuScene(ownerDocument.createElement("canvas"), { signal });
   const { GpuScene } = await loadRuntime();
   signal?.throwIfAborted();
@@ -52,23 +52,28 @@ export async function createScene({ ownerDocument = globalThis.document, rendere
     const canvas = ownerDocument.createElement("canvas");
     let gpu;
     try {
-      gpu = await GpuScene.create(canvas);
+      gpu = await GpuScene.create(canvas, false);
     } catch {
       signal?.throwIfAborted();
-      // 设备申请失败时 canvas 可能已经绑定了 webgpu 上下文，不能再对它调用 getContext("2d")。
     }
     if (gpu) return attachScene(canvas, gpu, signal);
   }
   const canvas = ownerDocument.createElement("canvas");
-  const ctx = context(canvas);
-  return attachScene(canvas, GpuScene.from_canvas2d(ctx), signal, ctx);
+  let gpu;
+  try {
+    gpu = await GpuScene.create(canvas, true);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new Error("无法初始化 WebGL2，请检查浏览器图形加速设置", { cause: error });
+  }
+  return attachScene(canvas, gpu, signal, "webgl2");
 }
 
 /** 异步获取设备期间宿主可能已卸载。绑定失败时释放已创建的 WASM 对象。 */
-function attachScene(canvas, gpu, signal, ctx) {
+function attachScene(canvas, gpu, signal, renderer) {
   try {
     signal?.throwIfAborted();
-    return bindScene(canvas, gpu, signal, ctx);
+    return bindScene(canvas, gpu, signal, renderer);
   } catch (error) {
     gpu.free();
     throw error;

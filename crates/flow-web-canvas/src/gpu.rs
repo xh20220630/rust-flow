@@ -19,12 +19,13 @@ pub struct Gpu {
     configure: bool,
 }
 
-/// 两种 SDK 入口共享适配器选择和设备初始化，均只接受浏览器的 WebGPU 后端。
+/// 两个 SDK 入口共用设备申请。编辑器按指定的 wgpu 后端创建表面，内置卡片仍要求 WebGPU。
 pub(crate) async fn open_surface(
     canvas: HtmlCanvasElement,
+    backends: Backends,
 ) -> Result<(Surface<'static>, SurfaceConfiguration, Device, Queue), JsValue> {
     let instance = Instance::new(InstanceDescriptor {
-        backends: Backends::BROWSER_WEBGPU,
+        backends,
         ..InstanceDescriptor::new_without_display_handle()
     });
     let surface = instance
@@ -37,19 +38,38 @@ pub(crate) async fn open_surface(
         })
         .await
         .map_err(|e| e.to_string())?;
+    // WebGL2 没有顶点存储缓冲，使用实例顶点属性。分辨率上限取自真实适配器，支持高分屏。
+    let required_limits = if backends == Backends::GL {
+        Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+    } else {
+        Limits::default()
+    };
     let (device, queue) = adapter
-        .request_device(&DeviceDescriptor::default())
+        .request_device(&DeviceDescriptor {
+            required_limits,
+            ..Default::default()
+        })
         .await
         .map_err(|e| e.to_string())?;
-    let config = surface
+    let mut config = surface
         .get_default_config(&adapter, 1, 1)
-        .ok_or("No supported WebGPU format")?;
+        .ok_or("No supported canvas format")?;
+    // 图集和画笔已使用浏览器的颜色值。GL 默认的 sRGB 表面会二次编码，并在每帧提交时额外做一次全屏转换。
+    if backends == Backends::GL
+        && surface
+            .get_capabilities(&adapter)
+            .formats
+            .contains(&TextureFormat::Rgba8Unorm)
+    {
+        config.format = TextureFormat::Rgba8Unorm;
+    }
     Ok((surface, config, device, queue))
 }
 
 impl Gpu {
     pub async fn create(canvas: HtmlCanvasElement) -> Result<Self, JsValue> {
-        let (surface, config, device, queue) = open_surface(canvas).await?;
+        let (surface, config, device, queue) =
+            open_surface(canvas, Backends::BROWSER_WEBGPU).await?;
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let renderer = FlowRenderer::new(&device, &queue, config.format);
         if let Some(error) = scope.pop().await {

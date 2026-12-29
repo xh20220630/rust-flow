@@ -1,6 +1,6 @@
 [package]
 name = "flow-web-canvas"
-version = "0.2.0-dlab.11"
+version = "0.2.0-dlab.13"
 edition = "2024"
 publish = false
 
@@ -14,6 +14,8 @@ serde_json = "1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 flow-design = { path = "../flow-design", features = ["wgpu"] }
+# 仅浏览器 SDK 启用 wgpu 的 GL 后端，其余宿主的设备选择保持不变。
+wgpu = { version = "31", default-features = false, features = ["webgl"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wasm-bindgen = "0.2.130"

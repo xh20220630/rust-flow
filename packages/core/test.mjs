@@ -89,51 +89,35 @@ test("自定义场景保留实例编号，移动不重复上传图集，取消�
   assert.throws(() => scene.draw(view), /销毁/);
 });
 
-test("调用方取消后，自定义场景不会再初始化 WebGPU 或 2D 运行时", async () => {
+test("调用方取消后不再初始化绘制后端", async () => {
   const { createScene, createGpuScene, createCanvas2DRenderer } = await import("./index.js");
   const signal = AbortSignal.abort();
   await assert.rejects(createScene({ signal }), { name: "AbortError" });
   await assert.rejects(createScene({ ownerDocument: { createElement() {} }, renderer: "unknown" }), /未知的渲染后端/);
+  await assert.rejects(createScene({ ownerDocument: { createElement() {} }, renderer: "canvas2d" }), /未知的渲染后端/);
   for (const create of [createGpuScene, createCanvas2DRenderer]) {
     await assert.rejects(create(null, { signal }), { name: "AbortError" });
   }
 });
 
-test("Canvas 2D 场景直接复用图集页和交互接口，尺寸变化后重新设置采样质量", async () => {
+test("WebGL2 场景公开真实后端且共用 WASM 交互，取消时只释放一次", async () => {
   const { bindScene } = await import("./scene.js");
-  const pages = [], ctx = { imageSmoothingQuality: "low" };
-  // 不提供像素读回、纹理上传或 WebGPU 上下文，确保回退时不依赖这些能力。
-  const ownerDocument = {
-    createElement: () => ({
-      getContext: () => ({
-        save() {}, translate() {}, scale() {}, beginPath() {}, rect() {}, clip() {}, restore() {},
-      }),
-    }),
-  };
-  const canvas = { ownerDocument, dataset: {} };
+  // 主画布不提供 2D 上下文，图元及命中仍使用原有 Rust 接口。
+  const canvas = { dataset: {} };
+  const controller = new AbortController();
+  let releases = 0;
   const scene = bindScene(canvas, {
-    set_page: (index, sheet) => pages.push([index, sheet]),
     graph_hit: () => new Uint32Array([1, 23, 0]),
-    draw: () => 0, instances: () => 0, free() {},
-  }, undefined, ctx);
-  const view = { width: 200, height: 100, x: 0, y: 0, zoom: 0.25 };
-  assert.equal(canvas.dataset.renderer, "canvas2d");
-  assert.equal(scene.renderer, "canvas2d");
+    draw: () => 72, instances: () => 1, free() { releases++; },
+  }, controller.signal, "webgl2");
+  assert.equal(canvas.dataset.renderer, "webgl2");
+  assert.equal(scene.renderer, "webgl2");
   assert.equal(scene.hitTest(10, 20, 1).id, 23);
-  scene.texture("a", 10, 10, () => {});
-  scene.texture("b", 10, 10, () => {});
-  assert.equal(pages.length, 1);
-  assert.equal(scene.draw(view).geometryBytes, 0);
-  assert.equal(ctx.imageSmoothingQuality, "medium");
-  ctx.imageSmoothingQuality = "low";
-  scene.draw({ ...view, width: 300 });
-  assert.equal(ctx.imageSmoothingQuality, "medium");
-  scene.clear();
-  assert.equal(pages[0][1].width, 0);
-  scene.texture("a", 10, 10, () => {});
-  assert.deepEqual(pages.map(([index]) => index), [0, 0]);
-  assert.notEqual(pages[0][1], pages[1][1]);
+  const view = { width: 200, height: 100, x: 0, y: 0, zoom: 0.25 };
+  assert.deepEqual(scene.draw(view), { geometryBytes: 72, instances: 1 });
+  controller.abort();
   scene.destroy();
+  assert.equal(releases, 1);
 });
 
 import { bindTopology } from "./topology.js";

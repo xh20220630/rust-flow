@@ -3,8 +3,8 @@ import { bindTopology } from "./topology.js";
 // 与 Rust SpriteLayer 的页尺寸一致。每个图集矩形留一圈透明像素防止线性采样串色。
 const SIZE = 2048, PAGES = 6, BORDER = 4;
 
-/** 分行放置图片和字形。仅把发生变化的行上传给 WebGPU，帧内的多次写入合并提交。 */
-function makeAtlas(doc, gpu, renderer) {
+/** 分行放置图片和字形。仅把发生变化的行上传给 GPU，帧内的多次写入合并提交。 */
+function makeAtlas(doc, gpu) {
   const pages = [], scratch = [], cache = new Map();
   /** 按近似高度分组，避免一枚高图标占用整行文字的高度。 */
   function reserve(w, h) {
@@ -13,10 +13,8 @@ function makeAtlas(doc, gpu, renderer) {
       if (!pages[page]) {
         const canvas = doc.createElement("canvas");
         canvas.width = canvas.height = SIZE;
-        // 2D 后端直接从图集绘制，无须建立面向像素读回的缓存。
-        const ctx = canvas.getContext("2d", { willReadFrequently: renderer === "webgpu" });
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
         if (!ctx) throw new Error("无法创建字形图集");
-        if (renderer === "canvas2d") gpu.set_page(page, canvas);
         pages.push({ canvas, ctx, rows: [], used: 0, top: SIZE, bottom: 0 });
       }
       const sheet = pages[page];
@@ -69,7 +67,6 @@ function makeAtlas(doc, gpu, renderer) {
     },
     /** 须在同帧 draw 前调用，避免图元抢先引用未上传的纹理。 */
     flush() {
-      if (renderer === "canvas2d") return;
       pages.forEach((sheet, i) => {
         if (!sheet.bottom) return;
         // 仅更新与新图块相交的行。每次缩小一半，避免大倍率缩放时直接丢掉细小字形。
@@ -102,10 +99,9 @@ function makeAtlas(doc, gpu, renderer) {
   };
 }
 
-/** 绑定已创建的 Rust 场景。仅 2D 后端传入已有的显示上下文，避免向 WebGPU 表面索取其他上下文。 */
-export function bindScene(canvas, gpu, signal, ctx) {
-  const renderer = ctx ? "canvas2d" : "webgpu";
-  const atlas = makeAtlas(canvas.ownerDocument, gpu, renderer);
+/** 两个 GPU 后端共用相同的图集和拓扑接口。画布属性记录实际创建的后端。 */
+export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
+  const atlas = makeAtlas(canvas.ownerDocument, gpu);
   const slots = new Map();
   let next = 0, disposed = false;
   /** 更新层次时删除旧位置，避免拖动结束后留下重复图元。 */
@@ -194,8 +190,6 @@ export function bindScene(canvas, gpu, signal, ctx) {
       }
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
-      // 修改画布宽高会重置采样质量。缩小图集时启用浏览器的多级采样，避免细字和端口断笔。
-      if (ctx?.imageSmoothingQuality === "low") ctx.imageSmoothingQuality = "medium";
       atlas.flush();
       const geometryBytes = gpu.draw(w, h, new Float32Array([x, y, zoom, dpr]));
       return geometryBytes < 0 ? null : { geometryBytes, instances: gpu.instances() };

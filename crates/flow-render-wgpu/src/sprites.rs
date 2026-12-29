@@ -15,6 +15,8 @@ pub struct SpriteLayer {
     sampler: Sampler,
     pipeline: RenderPipeline,
     erase: Option<RenderPipeline>,
+    /// WebGL2 交换链不能直接作为复制目标，按需复用绘制缓存纹理的管线。
+    blitter: Option<util::TextureBlitter>,
     bindings: BindGroup,
     instances: Buffer,
     /// 非空时按连续顶点批量绘制，省去软件适配器逐实例调度数万个小矩形的开销。
@@ -111,7 +113,8 @@ impl SpriteLayer {
                 | TextureUsages::TEXTURE_BINDING
                 | TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
-            texture_binding_view_dimension: None,
+            // WebGL2 需在创建时确定纹理目标。即便图集暂时只有一页，也要与着色器的数组采样器一致。
+            texture_binding_view_dimension: Some(TextureViewDimension::D2Array),
         })
     }
 
@@ -277,6 +280,7 @@ impl SpriteLayer {
             camera,
             pipeline,
             erase,
+            blitter: None,
             bindings,
             instances,
             batches,
@@ -410,13 +414,23 @@ impl SpriteLayer {
                 stats.pieces_written = count;
             }
         }
-        // 表面内容在 present 后不保证保留。复用同一个 encoder，避免来回拷贝和二次 submit。
+        // 表面在 present 后可能被回收。两个后端都把局部重绘结果保存在纹理中，只提交一次命令。
         if let Some(retained) = retained {
-            encoder.copy_texture_to_texture(
-                retained.cache.as_image_copy(),
-                retained.output.as_image_copy(),
-                retained.cache.size(),
-            );
+            if retained.output.usage().contains(TextureUsages::COPY_DST) {
+                encoder.copy_texture_to_texture(
+                    retained.cache.as_image_copy(),
+                    retained.output.as_image_copy(),
+                    retained.cache.size(),
+                );
+            } else {
+                // GL 表面仅可作附件。将缓存一次性贴到表面，拖动时不再逐个重画所有可见图元。
+                let blitter = self.blitter.get_or_insert_with(|| {
+                    util::TextureBlitter::new(device, retained.output.format())
+                });
+                let output = retained.output.create_view(&Default::default());
+                blitter.copy(device, &mut encoder, frame.target, &output);
+                stats.draw_calls += 1;
+            }
         }
         queue.submit([encoder.finish()]);
         stats

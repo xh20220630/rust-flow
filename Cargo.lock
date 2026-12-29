@@ -1411,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "flow-web-canvas"
-version = "0.2.0-dlab.11"
+version = "0.2.0-dlab.13"
 dependencies = [
  "flow-design",
  "serde",
@@ -1419,6 +1419,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "wgpu",
 ]
 
 [[package]]

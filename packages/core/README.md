@@ -60,6 +60,6 @@ React 和 Vue 的独立包分别为 `rust-canvas-engine-react`、`rust-canvas-en
 
 ## 自定义拓扑场景
 
-设备、端口和连线由宿主定义时，调用 `await createScene({ ownerDocument, signal })`，挂载返回的 `scene.canvas`，用 `scene.renderer` 查看实际后端。默认优先使用 WebGPU，非安全上下文或 WebGPU 初始化失败时自动使用 Canvas 2D。两种模式共用 Rust WASM 的图元、命中、拖动、视口和导出接口。宿主负责提交图元和调用 `draw`，离开时取消 `signal` 或调用 `destroy()` 并移除画布。
+设备、端口和连线由宿主定义时，调用 `await createScene({ ownerDocument, signal })`，挂载返回的 `scene.canvas`，用 `scene.renderer` 查看实际后端。默认优先使用 WebGPU，非安全上下文或 WebGPU 初始化失败时改用 WebGL2。自定义拓扑要求至少有一种 GPU 后端可用。离屏 Canvas 2D 只负责制作图集和导出快照。两种模式共用 Rust WASM 的图元、命中、拖动、视口和导出接口。宿主负责提交图元和调用 `draw`，离开时取消 `signal` 或调用 `destroy()` 并移除画布。
 
-可用 `renderer` 显式指定 `"canvas2d"` 或 `"webgpu"`。已有画布且要求只使用 WebGPU 时仍可调用 `createGpuScene(canvas, { signal })`。显式指定的后端初始化失败会拒绝 Promise。
+可用 `renderer` 显式指定 `"webgl2"` 或 `"webgpu"`。已有画布且要求只使用 WebGPU 时仍可调用 `createGpuScene(canvas, { signal })`。显式指定的后端初始化失败会拒绝 Promise。
