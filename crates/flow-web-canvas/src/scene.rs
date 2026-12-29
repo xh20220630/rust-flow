@@ -1,0 +1,441 @@
+//! 自定义拓扑场景。宿主提供样式和世界坐标，Rust 保留实例、细分路径并裁剪视口。
+//! 字形和图片只在首次出现时写入图集，平移缩放不要求重新提交场景。
+use flow_design::{
+    sprites::{PAGE_SIZE, PAGES, STRIDE, SpriteFrame, SpriteLayer},
+    wgpu::*,
+};
+use std::collections::BTreeMap;
+use wasm_bindgen::prelude::*;
+use web_sys::HtmlCanvasElement;
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl Bounds {
+    /// 累计真实落点，旋转后的图片和弯曲的路径也按世界坐标裁剪。
+    fn include(&mut self, x: f32, y: f32) {
+        self.left = self.left.min(x);
+        self.top = self.top.min(y);
+        self.right = self.right.max(x);
+        self.bottom = self.bottom.max(y);
+    }
+    /// 合并移动前后的包围盒，删除和移层同样需要擦除原位置。
+    fn merge(target: &mut Option<Self>, bounds: Self) {
+        if let Some(old) = target {
+            old.include(bounds.left, bounds.top);
+            old.include(bounds.right, bounds.bottom);
+        } else {
+            *target = Some(bounds);
+        }
+    }
+    fn intersects(self, other: Self) -> bool {
+        self.left <= other.right
+            && self.right >= other.left
+            && self.top <= other.bottom
+            && self.bottom >= other.top
+    }
+    fn contains(self, other: Self) -> bool {
+        self.left <= other.left
+            && self.right >= other.right
+            && self.top <= other.top
+            && self.bottom >= other.bottom
+    }
+    fn expand(self, pad: f32) -> Self {
+        Self {
+            left: self.left - pad,
+            top: self.top - pad,
+            right: self.right + pad,
+            bottom: self.bottom + pad,
+        }
+    }
+}
+
+/// 每个图元可含一个图集矩形或一条连续路径的多段几何。绘制顺序由层级和稳定槽位决定。
+struct Item {
+    bounds: Bounds,
+    data: Vec<f32>,
+}
+
+/// 透明 WebGPU 表面与独立图集。每个实例仅属于当前画布，销毁不影响其他编辑器。
+#[wasm_bindgen]
+pub struct GpuScene {
+    surface: Surface<'static>,
+    config: SurfaceConfiguration,
+    device: Device,
+    queue: Queue,
+    layer: SpriteLayer,
+    items: BTreeMap<(i32, u32), Item>,
+    instance_data: Vec<f32>,
+    coverage: Option<Bounds>,
+    damage: Option<Bounds>,
+    cached_view: Option<[f32; 4]>,
+    snapshot: Option<Texture>,
+    configured: bool,
+}
+
+impl GpuScene {
+    /// 避免 ResizeObserver 重报相同几何引发全图更新。
+    fn set(&mut self, key: (i32, u32), item: Item) {
+        if let Some(old) = self.items.get(&key) {
+            if old.data == item.data {
+                return;
+            }
+            Bounds::merge(&mut self.damage, old.bounds);
+        }
+        Bounds::merge(&mut self.damage, item.bounds);
+        self.items.insert(key, item);
+    }
+
+    /// 只为相机不变、占屏面积足够小的变更创建局部重绘区。向外取整再多留两像素覆盖抗锯齿。
+    fn patch(&self, view: [f32; 4]) -> Option<(Origin3d, Extent3d, Bounds)> {
+        let image = self.snapshot.as_ref()?;
+        if self.cached_view != Some(view) {
+            return None;
+        }
+        let [x, y, zoom, scale] = view;
+        let bounds = self.damage?;
+        let screen = |p: f32, offset: f32| (p * zoom + offset) * scale;
+        let left = (screen(bounds.left, x).floor() - 2.).max(0.) as u32;
+        let top = (screen(bounds.top, y).floor() - 2.).max(0.) as u32;
+        let right = ((screen(bounds.right, x).ceil() + 2.) as u32).min(image.width());
+        let bottom = ((screen(bounds.bottom, y).ceil() + 2.) as u32).min(image.height());
+        if left >= right || top >= bottom {
+            return None;
+        }
+        let size = Extent3d {
+            width: right - left,
+            height: bottom - top,
+            depth_or_array_layers: 1,
+        };
+        if size.width * size.height * 2 > image.width() * image.height() {
+            return None;
+        }
+        Some((
+            Origin3d {
+                x: left,
+                y: top,
+                z: 0,
+            },
+            size,
+            bounds.expand(5. / (scale * zoom)),
+        ))
+    }
+
+    /// 缓存单层透明颜色。超大视口直接绘制，限制额外显存。重新配置时不能沿用旧的图像。
+    fn resize_cache(&mut self, width: u32, height: u32) {
+        self.cached_view = None;
+        self.snapshot = (width * height <= 10_000_000).then(|| {
+            self.device.create_texture(&TextureDescriptor {
+                label: Some("Flow retained scene"),
+                size: Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: self.config.format,
+                usage: TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        });
+    }
+}
+
+#[wasm_bindgen]
+impl GpuScene {
+    /// 显式创建 WebGPU 画布。无法取得设备或管线校验失败时拒绝，不伪报渲染后端。
+    pub async fn create(canvas: HtmlCanvasElement) -> Result<Self, JsValue> {
+        let (surface, mut config, device, queue) = crate::gpu::open_surface(canvas).await?;
+        // 浏览器每帧提供新表面。缓存保留在 GPU 中，不将图像读回 WASM 或 JS。
+        config.usage |= TextureUsages::COPY_SRC | TextureUsages::COPY_DST;
+        config.alpha_mode = CompositeAlphaMode::PreMultiplied;
+        let scope = device.push_error_scope(ErrorFilter::Validation);
+        let layer = SpriteLayer::with_mipmaps(&device, config.format);
+        if let Some(error) = scope.pop().await {
+            return Err(error.to_string().into());
+        }
+        Ok(Self {
+            surface,
+            config,
+            device,
+            queue,
+            layer,
+            items: BTreeMap::new(),
+            instance_data: Vec::new(),
+            coverage: None,
+            damage: None,
+            cached_view: None,
+            snapshot: None,
+            configured: false,
+        })
+    }
+
+    /// 上传本次新增的图集行。图集在 GPU 内扩容，已有页的纹理坐标始终有效。
+    pub fn upload(
+        &mut self,
+        source: HtmlCanvasElement,
+        page: u32,
+        level: u32,
+        top: u32,
+        bottom: u32,
+    ) -> Result<(), JsValue> {
+        if page >= PAGES
+            || level >= 4
+            || source.width() != PAGE_SIZE >> level
+            || top >= bottom
+            || bottom > source.height()
+            || bottom > PAGE_SIZE >> level
+        {
+            return Err("无效的图集区域".into());
+        }
+        self.layer
+            .reserve(&self.device, &self.queue, bottom << level, page + 1);
+        self.queue.copy_external_image_to_texture(
+            &CopyExternalImageSourceInfo {
+                source: ExternalImageSource::HTMLCanvasElement(source),
+                origin: Origin2d { x: 0, y: top },
+                flip_y: false,
+            },
+            CopyExternalImageDestInfo {
+                texture: &self.layer.atlas,
+                mip_level: level,
+                origin: Origin3d {
+                    x: 0,
+                    y: top,
+                    z: page,
+                },
+                aspect: TextureAspect::All,
+                color_space: PredefinedColorSpace::Srgb,
+                premultiplied_alpha: true,
+            },
+            Extent3d {
+                width: PAGE_SIZE >> level,
+                height: bottom - top,
+                depth_or_array_layers: 1,
+            },
+        );
+        Ok(())
+    }
+
+    /// upsert 一个图片或文字实例。两个基向量允许旋转、缩放及翻转，共用白板图集协议。
+    pub fn sprite(&mut self, layer: i32, id: u32, values: &[f32]) -> Result<(), JsValue> {
+        if values.len() != STRIDE
+            || !values.iter().all(|v| v.is_finite())
+            || !(0.0..PAGES as f32).contains(&values[10])
+        {
+            return Err("无效的图集实例".into());
+        }
+        let (x, y) = (values[0], values[1]);
+        let mut bounds = Bounds {
+            left: x,
+            top: y,
+            right: x,
+            bottom: y,
+        };
+        bounds.include(x + values[2], y + values[3]);
+        bounds.include(x + values[4], y + values[5]);
+        bounds.include(x + values[2] + values[4], y + values[3] + values[5]);
+        self.set(
+            (layer, id),
+            Item {
+                bounds,
+                data: values.to_vec(),
+            },
+        );
+        Ok(())
+    }
+
+    /// 路径以四个控制点为一组，直线的两组端点重合。只细分发生变化的曲线，虚线长度跨段累加。
+    pub fn path(
+        &mut self,
+        layer: i32,
+        id: u32,
+        coords: &[f32],
+        style: &[f32],
+    ) -> Result<(), JsValue> {
+        let &[r, g, b, a, width, dash, gap] = style else {
+            return Err("无效的描边样式".into());
+        };
+        if !coords.len().is_multiple_of(8)
+            || width <= 0.
+            || dash < 0.
+            || gap < 0.
+            || !coords.iter().chain(style).all(|v| v.is_finite())
+        {
+            return Err("无效的路径参数".into());
+        }
+        if coords.is_empty() {
+            self.remove(layer, id);
+            return Ok(());
+        }
+        let mut bounds = Bounds {
+            left: coords[0],
+            top: coords[1],
+            right: coords[0],
+            bottom: coords[1],
+        };
+        let mut data = Vec::with_capacity(coords.len() / 8 * STRIDE);
+        let mut length = 0.;
+        for p in coords.chunks_exact(8) {
+            let (mut x, mut y) = (p[0], p[1]);
+            bounds.include(x, y);
+            let steps = if p[..2] == p[2..4] && p[4..6] == p[6..8] {
+                1
+            } else {
+                // 弯曲程度决定分段数量。长距离的平直曲线无需按长度创建大量实例。
+                let curvature = (0..4)
+                    .map(|i| (p[i] - 2. * p[i + 2] + p[i + 4]).abs())
+                    .fold(0_f32, f32::max);
+                (curvature.sqrt() * 2.).ceil().clamp(4., 96.) as u32
+            };
+            for i in 1..=steps {
+                let t = i as f32 / steps as f32;
+                let u = 1. - t;
+                let coord = |k: usize| {
+                    u * u * u * p[k]
+                        + 3. * u * t * (u * p[k + 2] + t * p[k + 4])
+                        + t * t * t * p[k + 6]
+                };
+                let (nx, ny) = (coord(0), coord(1));
+                let (dx, dy) = (nx - x, ny - y);
+                if dx == 0. && dy == 0. {
+                    continue;
+                }
+                bounds.include(nx, ny);
+                data.extend_from_slice(&[
+                    x, y, dx, dy, width, length, dash, gap, 0., 0., -1., 1., r, g, b, a, 0., -1.,
+                ]);
+                length += dx.hypot(dy);
+                (x, y) = (nx, ny);
+            }
+        }
+        self.set(
+            (layer, id),
+            Item {
+                bounds: bounds.expand(width),
+                data,
+            },
+        );
+        Ok(())
+    }
+
+    /// 删除单个图元。撤回临时连线或重复删除时无需重建其余场景。
+    pub fn remove(&mut self, layer: i32, id: u32) {
+        if let Some(old) = self.items.remove(&(layer, id)) {
+            Bounds::merge(&mut self.damage, old.bounds);
+        }
+    }
+
+    /// 物理像素尺寸和 CSS 相机分开传入。缓冲区内的相机移动只写 uniform。
+    /// 返回本帧上传的几何字节数。负值表示表面暂不可用，调用方可在下一帧重试。
+    pub fn draw(&mut self, width: u32, height: u32, view: &[f32]) -> Result<i32, JsValue> {
+        let &[x, y, zoom, scale] = view else {
+            return Err("相机参数缺失".into());
+        };
+        if !view.iter().all(|v| v.is_finite())
+            || zoom <= 0.
+            || scale <= 0.
+            || width == 0
+            || height == 0
+            || width.max(height) > self.device.limits().max_texture_dimension_2d
+        {
+            return Err("无效的画布尺寸或倍率".into());
+        }
+        if !self.configured || width != self.config.width || height != self.config.height {
+            self.resize_cache(width, height);
+            self.config.width = width;
+            self.config.height = height;
+            self.surface.configure(&self.device, &self.config);
+            self.configured = true;
+        }
+        use CurrentSurfaceTexture as Status;
+        let frame = match self.surface.get_current_texture() {
+            Status::Success(frame) => frame,
+            Status::Suboptimal(frame) => {
+                self.configured = false;
+                frame
+            }
+            Status::Outdated | Status::Timeout | Status::Occluded => {
+                self.configured = false;
+                return Ok(-1);
+            }
+            _ => return Err("WebGPU 表面已丢失".into()),
+        };
+        let size = [width as f32 / scale, height as f32 / scale];
+        let area = Bounds {
+            left: -x / zoom,
+            top: -y / zoom,
+            right: (size[0] - x) / zoom,
+            bottom: (size[1] - y) / zoom,
+        };
+        // 大幅放大时重新裁剪，避免一直携带全景中的屏外节点。滚轮微调使用预取区。
+        let camera = [x, y, zoom, scale];
+        let patch = self.patch(camera);
+        let rebuild = self.damage.is_some()
+            || self.coverage.is_none_or(|old| {
+                !old.contains(area) || old.right - old.left > 3. * (area.right - area.left)
+            });
+        if rebuild {
+            // 局部更新仍按完整图层次序绘制相交图元，不会擦除相邻设备或重叠的线。
+            let coverage = patch.map_or_else(|| area.expand(192. / zoom), |(_, _, bounds)| bounds);
+            self.instance_data.clear();
+            for item in self.items.values() {
+                if item.bounds.intersects(coverage) {
+                    self.instance_data.extend_from_slice(&item.data);
+                }
+            }
+            // 小块实例不能作为后续相机移动时的全景缓冲。
+            self.coverage = patch.is_none().then_some(coverage);
+            self.damage = None;
+        }
+        let target = frame.texture.create_view(&Default::default());
+        let args = SpriteFrame {
+            target: &target,
+            size,
+            pan: [x, y],
+            zoom,
+            scale,
+            data: &self.instance_data,
+        };
+        let stats = if rebuild {
+            self.layer.render(&self.device, &self.queue, args)
+        } else {
+            self.layer.redraw(&self.device, &self.queue, args)
+        };
+        if let Some(cache) = &self.snapshot {
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            let mut src = frame.texture.as_image_copy();
+            let mut dst = cache.as_image_copy();
+            if let Some((origin, extent, _)) = patch {
+                // 只将本次更新的矩形覆盖到旧图，再把合成结果交给浏览器显示。
+                src.origin = origin;
+                dst.origin = origin;
+                encoder.copy_texture_to_texture(src, dst, extent);
+                encoder.copy_texture_to_texture(
+                    cache.as_image_copy(),
+                    frame.texture.as_image_copy(),
+                    cache.size(),
+                );
+            } else {
+                encoder.copy_texture_to_texture(src, dst, cache.size());
+            }
+            self.queue.submit([encoder.finish()]);
+            self.cached_view = Some(camera);
+        }
+        self.queue.present(frame);
+        Ok(stats.geometry_bytes as i32)
+    }
+
+    /// 最近一次提交的实例数，包含预取区域内的图片、文字与线段。
+    pub fn instances(&self) -> usize {
+        self.instance_data.len() / STRIDE
+    }
+}

@@ -6,6 +6,8 @@ mod canvas;
 mod fallback;
 #[cfg(target_family = "wasm")]
 mod gpu;
+#[cfg(target_family = "wasm")]
+mod scene;
 mod text_runs;
 
 use flow_design::{Document, Edge, Node, NodeId, NodeKind, NodeStyleOverride, Point, Port, Size};

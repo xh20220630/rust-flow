@@ -81,3 +81,37 @@ export interface FlowInstance {
 }
 export function createFlow(container: HTMLElement, options?: FlowOptions): Promise<FlowInstance>;
 export function createFlow(options: FlowOptions & { container: HTMLElement }): Promise<FlowInstance>;
+
+/** 已上传的纹理句柄，仅在当前场景及当前图集生命周期内有效。 */
+export interface GpuTile { readonly width: number; readonly height: number; readonly page: number }
+/** 宿主按稳定键增量更新图元，层级从小到大，同层按插入顺序绘制。 */
+export interface GpuScene {
+  readonly canvas: HTMLCanvasElement;
+  readonly renderer: "webgpu";
+  /** 相同键复用既有图片，paint 不参与连续帧绘制。 */
+  texture(key: unknown, width: number, height: number, paint: (ctx: CanvasRenderingContext2D) => void, density?: number): GpuTile;
+  /** dx 和 dy 是从左上角分别指向右上角和左下角的世界坐标向量。 */
+  sprite(key: unknown, layer: number, tile: GpuTile, placement: Point & { dx?: [number,number]; dy?: [number,number]; opacity?: number }): void;
+  /** 颜色为归一化的 RGBA 分量。路径支持直线、折线及三次曲线。 */
+  path(key: unknown, layer: number, segments: Array<{ start: Point; end: Point; control1?: Point; control2?: Point }>,
+    style: { color: [number,number,number,number]; width: number; dash?: number[] }): void;
+  /** 由宿主按帧调用。表面暂时不可用时返回 null。 */
+  draw(view: Viewport & { width: number; height: number; dpr?: number }): { geometryBytes: number; instances: number } | null;
+  remove(key: unknown): void;
+  clear(): void;
+  destroy(): void;
+}
+/** 显式选择 WebGPU。无可用设备或初始化失败时拒绝，由应用决定兼容策略。 */
+export declare function createGpuScene(canvas: HTMLCanvasElement, options?: { signal?: AbortSignal }): Promise<GpuScene>;
+
+/** 兼容渲染器由宿主驱动，结束时必须调用 free 释放 WASM 对象。 */
+export interface Canvas2DRenderer {
+  load(json: string): void;
+  move_node(id: number, x: number, y: number): void;
+  resize(width: number, height: number, scale: number): void;
+  set_viewport(x: number, y: number, zoom: number): void;
+  draw(): void;
+  free(): void;
+}
+/** 在没有 WebGPU 的环境用相同的 WASM 生成图形指令。 */
+export declare function createCanvas2DRenderer(context: CanvasRenderingContext2D, options?: { signal?: AbortSignal }): Promise<Canvas2DRenderer>;

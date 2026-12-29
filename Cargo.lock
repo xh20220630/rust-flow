@@ -1411,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "flow-web-canvas"
-version = "0.1.1"
+version = "0.2.0-dlab.3"
 dependencies = [
  "flow-design",
  "serde",

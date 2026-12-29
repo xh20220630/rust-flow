@@ -29,3 +29,53 @@ test("invalid input and cancelled mounts fail before loading WASM", async () => 
   );
   await assert.rejects(createFlow(host, { signal: AbortSignal.abort() }), { name: "AbortError" });
 });
+
+test("自定义场景保留实例编号，移动不重复上传图集，取消时释放资源", async () => {
+  const { bindScene } = await import("./scene.js");
+  const calls = [], uploads = [];
+  // 在 Node 中只验证桥接协议。canvas 模拟离屏图集，无需浏览器设备或操作系统字体。
+  const doc = {
+    createElement() {
+      return {
+        getContext() {
+          return {
+            canvas: this, save() {}, restore() {}, translate() {}, scale() {},
+            beginPath() {}, rect() {}, clip() {}, clearRect() {}, drawImage() {},
+          };
+        },
+      };
+    },
+  };
+  const canvas = { ownerDocument: doc, dataset: {} };
+  const device = {
+    sprite(layer, id) { calls.push(["put", layer, id]); },
+    remove(layer, id) { calls.push(["remove", layer, id]); },
+    upload(_, page, level) { uploads.push([page, level]); },
+    draw() { return 0; },
+    instances() { return 1; },
+    free() { calls.push(["free"]); },
+  };
+  const controller = new AbortController();
+  const scene = bindScene(canvas, device, controller.signal);
+  const tile = scene.texture("icon", 80, 30, () => {});
+  const view = { width: 640, height: 480, x: 0, y: 0, zoom: 1 };
+  assert.equal(scene.texture("icon", 80, 30, () => assert.fail()), tile);
+  scene.sprite("device", 1, tile, { x: 0, y: 0 });
+  scene.draw(view);
+  scene.sprite("device", 2, tile, { x: 100, y: 0 });
+  scene.draw(view);
+  assert.deepEqual(uploads, [[0, 0], [0, 1], [0, 2], [0, 3]]);
+  scene.remove("device");
+  controller.abort();
+  scene.destroy();
+  assert.deepEqual(calls, [["put", 1, 1], ["remove", 1, 1], ["put", 2, 1], ["remove", 2, 1], ["free"]]);
+  assert.throws(() => scene.draw(view), /销毁/);
+});
+
+test("调用方取消后，自定义场景不会再初始化 WebGPU 或 2D 运行时", async () => {
+  const { createGpuScene, createCanvas2DRenderer } = await import("./index.js");
+  const signal = AbortSignal.abort();
+  for (const create of [createGpuScene, createCanvas2DRenderer]) {
+    await assert.rejects(create(null, { signal }), { name: "AbortError" });
+  }
+});

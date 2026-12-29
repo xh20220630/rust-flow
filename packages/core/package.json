@@ -1,6 +1,6 @@
 {
   "name": "rust-canvas-engine",
-  "version": "0.1.1",
+  "version": "0.2.0-dlab.3",
   "description": "Embeddable Rust flow diagrams for the web, powered by WebAssembly and WebGPU",
   "license": "Apache-2.0",
   "repository": {
@@ -21,7 +21,7 @@
     "./binding": "./binding.js"
   },
   "sideEffects": false,
-  "files": ["index.js", "index.d.ts", "binding.js", "engine.js", "LICENSE-APACHE", "README.md"],
+  "files": ["index.js", "index.d.ts", "binding.js", "scene.js", "engine.js", "LICENSE-APACHE", "README.md"],
   "publishConfig": { "access": "public" },
   "scripts": {
     "prepack": "node build.mjs",

@@ -1,10 +1,45 @@
+import { bindScene } from "./scene.js";
+
 let runtime;
 const mounted = new WeakSet();
 
 async function loadEngine() {
-  const { default: init, binary, CanvasEngine } = await import("./engine.js");
+  const { default: init, binary, CanvasEngine, GpuScene } = await import("./engine.js");
   await init({ module_or_path: decode(binary) });
-  return CanvasEngine;
+  return { CanvasEngine, GpuScene };
+}
+
+/** 内置卡片和自定义场景共用一次 WASM 编译，失败后允许重试。 */
+function loadRuntime() {
+  return runtime ??= loadEngine().catch(error => {
+    runtime = undefined;
+    throw error;
+  });
+}
+
+/** 提供共用同一 WASM 运行时的 2D 兼容绘制入口，宿主无需访问包的私有生成文件。 */
+export async function createCanvas2DRenderer(context, { signal } = {}) {
+  signal?.throwIfAborted();
+  const { CanvasEngine } = await loadRuntime();
+  signal?.throwIfAborted();
+  return new CanvasEngine(context);
+}
+
+/** 为保留自有交互与样式的编辑器创建透明 WebGPU 图层。宿主负责尺寸、帧调度与释放。 */
+export async function createGpuScene(canvas, { signal } = {}) {
+  signal?.throwIfAborted();
+  if (!canvas?.getContext) throw new TypeError("需要 HTMLCanvasElement");
+  if (!globalThis.navigator?.gpu) throw new Error("当前环境未提供 WebGPU");
+  const { GpuScene } = await loadRuntime();
+  signal?.throwIfAborted();
+  const gpu = await GpuScene.create(canvas);
+  try {
+    signal?.throwIfAborted();
+    return bindScene(canvas, gpu, signal);
+  } catch (error) {
+    gpu.free();
+    throw error;
+  }
 }
 
 function decode(binary) {
@@ -129,10 +164,7 @@ export async function createFlow(container, options = {}) {
   const initial = prepare({ nodes: options.nodes ?? [], edges: options.edges });
   let backend;
   try {
-    const Engine = await (runtime ??= loadEngine().catch((error) => {
-      runtime = undefined;
-      throw error;
-    }));
+    const { CanvasEngine: Engine } = await loadRuntime();
     signal?.throwIfAborted();
     backend = await createBackend(Engine, container.ownerDocument, renderer);
     signal?.throwIfAborted();

@@ -19,29 +19,37 @@ pub struct Gpu {
     configure: bool,
 }
 
+/// 两种 SDK 入口共享适配器选择和设备初始化，均只接受浏览器的 WebGPU 后端。
+pub(crate) async fn open_surface(
+    canvas: HtmlCanvasElement,
+) -> Result<(Surface<'static>, SurfaceConfiguration, Device, Queue), JsValue> {
+    let instance = Instance::new(InstanceDescriptor {
+        backends: Backends::BROWSER_WEBGPU,
+        ..InstanceDescriptor::new_without_display_handle()
+    });
+    let surface = instance
+        .create_surface(SurfaceTarget::Canvas(canvas))
+        .map_err(|e| e.to_string())?;
+    let adapter = instance
+        .request_adapter(&RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let (device, queue) = adapter
+        .request_device(&DeviceDescriptor::default())
+        .await
+        .map_err(|e| e.to_string())?;
+    let config = surface
+        .get_default_config(&adapter, 1, 1)
+        .ok_or("No supported WebGPU format")?;
+    Ok((surface, config, device, queue))
+}
+
 impl Gpu {
     pub async fn create(canvas: HtmlCanvasElement) -> Result<Self, JsValue> {
-        let instance = Instance::new(InstanceDescriptor {
-            backends: Backends::BROWSER_WEBGPU,
-            ..InstanceDescriptor::new_without_display_handle()
-        });
-        let surface = instance
-            .create_surface(SurfaceTarget::Canvas(canvas))
-            .map_err(|e| e.to_string())?;
-        let adapter = instance
-            .request_adapter(&RequestAdapterOptions {
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-        let (device, queue) = adapter
-            .request_device(&DeviceDescriptor::default())
-            .await
-            .map_err(|e| e.to_string())?;
-        let config = surface
-            .get_default_config(&adapter, 1, 1)
-            .ok_or("No supported WebGPU format")?;
+        let (surface, config, device, queue) = open_surface(canvas).await?;
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let renderer = FlowRenderer::new(&device, &queue, config.format);
         if let Some(error) = scope.pop().await {

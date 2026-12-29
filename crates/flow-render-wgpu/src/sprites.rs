@@ -37,14 +37,19 @@ fn changed(old: &[f32], new: &[f32]) -> std::ops::Range<usize> {
 
 impl SpriteLayer {
     pub fn new(device: &Device, format: TextureFormat) -> Self {
-        Self::with_capacity(device, format, PAGE_SIZE, PAGES)
+        Self::with_capacity(device, format, PAGE_SIZE, PAGES, 1)
     }
 
     pub fn dynamic(device: &Device, format: TextureFormat) -> Self {
-        Self::with_capacity(device, format, 1, 1)
+        Self::with_capacity(device, format, 1, 1, 1)
     }
 
-    fn texture(device: &Device, height: u32, layers: u32) -> Texture {
+    /// 缩小文字和图标时按像素密度选取采样级别。调用方负责上传四级图集。
+    pub fn with_mipmaps(device: &Device, format: TextureFormat) -> Self {
+        Self::with_capacity(device, format, 8, 1, 4)
+    }
+
+    fn texture(device: &Device, height: u32, layers: u32, levels: u32) -> Texture {
         device.create_texture(&TextureDescriptor {
             label: Some("Flow whiteboard sprites"),
             size: Extent3d {
@@ -52,7 +57,7 @@ impl SpriteLayer {
                 height,
                 depth_or_array_layers: layers,
             },
-            mip_level_count: 1,
+            mip_level_count: levels,
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8Unorm,
@@ -112,17 +117,39 @@ impl SpriteLayer {
         } else {
             height.max(old.height).next_power_of_two()
         };
-        let atlas = Self::texture(device, height, layers);
+        let levels = self.atlas.mip_level_count();
+        let atlas = Self::texture(device, height, layers, levels);
         if old.height > 1 {
             let mut encoder = device.create_command_encoder(&Default::default());
-            encoder.copy_texture_to_texture(self.atlas.as_image_copy(), atlas.as_image_copy(), old);
+            // 扩容时每一级都要复制，避免缩放到低分辨率后看不到旧图元。
+            for level in 0..levels {
+                let mut src = self.atlas.as_image_copy();
+                let mut dst = atlas.as_image_copy();
+                src.mip_level = level;
+                dst.mip_level = level;
+                encoder.copy_texture_to_texture(
+                    src,
+                    dst,
+                    Extent3d {
+                        width: (old.width >> level).max(1),
+                        height: (old.height >> level).max(1),
+                        ..old
+                    },
+                );
+            }
             queue.submit([encoder.finish()]);
         }
         self.bindings = Self::bind(device, &self.pipeline, &atlas, &self.camera, &self.sampler);
         self.atlas = atlas;
     }
 
-    fn with_capacity(device: &Device, format: TextureFormat, height: u32, layers: u32) -> Self {
+    fn with_capacity(
+        device: &Device,
+        format: TextureFormat,
+        height: u32,
+        layers: u32,
+        levels: u32,
+    ) -> Self {
         let module = device.create_shader_module(include_wgsl!("sprites.wgsl"));
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("Flow whiteboard"),
@@ -153,11 +180,12 @@ impl SpriteLayer {
             multiview_mask: None,
             cache: None,
         });
-        let atlas = Self::texture(device, height, layers);
+        let atlas = Self::texture(device, height, layers, levels);
         let camera = buffer(device, size_of::<Camera>() as u64, BufferUsages::UNIFORM);
         let sampler = device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
             ..Default::default()
         });
         let bindings = Self::bind(device, &pipeline, &atlas, &camera, &sampler);
@@ -174,6 +202,22 @@ impl SpriteLayer {
     }
 
     pub fn render(&mut self, device: &Device, queue: &Queue, frame: SpriteFrame<'_>) -> FrameStats {
+        self.submit(device, queue, frame, true)
+    }
+
+    /// 相机在预取区内移动时，沿用已提交的实例缓冲，避免在 CPU 上再次比较全图。
+    pub fn redraw(&mut self, device: &Device, queue: &Queue, frame: SpriteFrame<'_>) -> FrameStats {
+        self.submit(device, queue, frame, false)
+    }
+
+    /// 只有图元或预取范围发生变化时才比较和上传几何数据。
+    fn submit(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        frame: SpriteFrame<'_>,
+        sync: bool,
+    ) -> FrameStats {
         let mut stats = FrameStats::default();
         let camera = Camera {
             pan: frame.pan,
@@ -188,22 +232,33 @@ impl SpriteLayer {
             self.last_camera = Some(camera);
             stats.camera_bytes = size_of::<Camera>();
         }
-        let data = frame.data;
-        let bytes = size_of_val(data) as u64;
-        if bytes > self.instances.size() {
-            self.instances = buffer(device, bytes.next_power_of_two(), BufferUsages::VERTEX);
-            self.previous.clear();
-        }
-        let range = changed(&self.previous, data);
-        if !range.is_empty() {
-            let part = bytemuck::cast_slice(&data[range.clone()]);
-            queue.write_buffer(&self.instances, (range.start * 4) as u64, part);
-            stats.geometry_bytes = part.len();
+        if sync {
+            let data = frame.data;
+            let bytes = size_of_val(data) as u64;
+            if bytes > self.instances.size() {
+                self.instances = buffer(device, bytes.next_power_of_two(), BufferUsages::VERTEX);
+                self.previous.clear();
+            }
+            // 拖动时端口和设备通常相隔很远。按实例块比较，避免上传首尾之间全部静态连线。
+            const BLOCK: usize = STRIDE * 64;
+            let range = changed(&self.previous, data);
+            for start in (range.start..range.end).step_by(BLOCK) {
+                let end = (start + BLOCK).min(range.end);
+                let old = self.previous.get(start..end).unwrap_or(&[]);
+                let diff = changed(old, &data[start..end]);
+                if diff.is_empty() {
+                    continue;
+                }
+                let first = start + diff.start;
+                let last = start + diff.end;
+                let part = bytemuck::cast_slice(&data[first..last]);
+                queue.write_buffer(&self.instances, (first * 4) as u64, part);
+                stats.geometry_bytes += part.len();
+            }
             self.previous.resize(data.len(), 0.);
             self.previous[range.clone()].copy_from_slice(&data[range]);
         }
-        self.previous.truncate(data.len());
-        let count = data.len() / STRIDE;
+        let count = self.previous.len() / STRIDE;
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
