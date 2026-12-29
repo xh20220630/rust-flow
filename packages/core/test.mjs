@@ -96,3 +96,24 @@ test("调用方取消后，自定义场景不会再初始化 WebGPU 或 2D 运�
     await assert.rejects(create(null, { signal }), { name: "AbortError" });
   }
 });
+
+import { bindTopology } from "./topology.js";
+
+test("场景的编号、图层映射和命中独立保存，不把非法的世界坐标传给 WASM", () => {
+  const calls = [];
+  const gpu = {
+    graph_route(...args) { calls.push(args); },
+    graph_hit() { return [2, 17, 1]; },
+    graph_edges() { return false; },
+  };
+  const editor = bindTopology(gpu, new Map([["edge", {layer: 20, id: 8}]]));
+  const preview = bindTopology(gpu, new Map());
+  preview.setRoute(17, "edge");
+  editor.setRoute(17, "edge", [1, 2, 3, 4]);
+  assert.deepEqual(calls, [[17, 0, 0, new Float32Array()], [17, 20, 8, new Float32Array([1, 2, 3, 4])]]);
+  assert.deepEqual(editor.hitTest(1, 2), {kind: "edge", id: 17, part: 1});
+  assert.throws(() => editor.updateNodes([16777216, 1, 2, 3, 4]), RangeError);
+  assert.throws(() => editor.updateEdges([1, 2, 2, 1, 1, 0, 0]), RangeError);
+  assert.throws(() => editor.setParts(17, [1, 0, 1, NaN, 3]), RangeError);
+  assert.throws(() => editor.zoomAt({x: 0, y: 0, zoom: 0}, 10, 10, 1), RangeError);
+});

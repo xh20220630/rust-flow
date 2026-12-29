@@ -1,3 +1,5 @@
+import { bindTopology } from "./topology.js";
+
 // 与 Rust SpriteLayer 的页尺寸一致。每个图集矩形留一圈透明像素防止线性采样串色。
 const SIZE = 2048, PAGES = 6, BORDER = 4;
 
@@ -125,13 +127,38 @@ export function bindScene(canvas, gpu, signal) {
   signal?.addEventListener("abort", destroy, { once: true });
   canvas.dataset.renderer = "webgpu";
   return {
+    ...bindTopology(gpu, slots),
     canvas, renderer: "webgpu", destroy,
+    /** 浏览器只负责离屏栅格化字体，屏幕合成和相机投影与图片共用 WebGPU 通道。 */
+    drawText(key, layer, text, { font, color, width, height, density = 2, ...placement }) {
+      const tile = atlas.texture(JSON.stringify(["sdk-text", font, color, text, width, height, density]), width, height, ctx => {
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, 0, height / 2);
+      }, density);
+      this.sprite(key, layer, tile, placement);
+    },
+    /** 交换链图像仅在当前任务内有效。同步拷出独立副本后才允许异步编码或还原相机。 */
+    exportImage(view) {
+      gpu.invalidate_frame();
+      if (!this.draw(view)) throw new Error("暂时无法导出 WebGPU 画布");
+      const copy = canvas.ownerDocument.createElement("canvas");
+      copy.width = canvas.width;
+      copy.height = canvas.height;
+      copy.getContext("2d").drawImage(canvas, 0, 0);
+      return copy;
+    },
     texture: atlas.texture,
     /** 从左上角和两个方向向量定位图块。未传向量时保持原始宽高。 */
     sprite(key, layer, tile, { x, y, dx = [tile.width, 0], dy = [0, tile.height], opacity = 1 }) {
       gpu.sprite(layer, slot(key, layer), new Float32Array([
         x, y, ...dx, ...dy, tile.x, tile.y, tile.w, tile.h, tile.page, opacity, 0, 0, 0, 0, 2, -1,
       ]));
+    },
+    /** 缩略图等纯色图层共用实例缓冲，无需创建逐设备图块。 */
+    rectangles(key, layer, rows, { fill, stroke, width = 0.5 }) {
+      gpu.rectangles(layer, slot(key, layer), rows, new Float32Array([...fill, ...stroke, width]));
     },
     /** 直线与三次曲线共享路径。颜色使用 0～1 的 RGBA，距离以世界坐标表示。 */
     path(key, layer, segments, { color, width, dash = [] }) {

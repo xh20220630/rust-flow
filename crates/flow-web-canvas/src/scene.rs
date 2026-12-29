@@ -69,6 +69,7 @@ pub struct GpuScene {
     device: Device,
     queue: Queue,
     layer: SpriteLayer,
+    graph: crate::topology::Topology,
     items: BTreeMap<(i32, u32), Item>,
     instance_data: Vec<f32>,
     coverage: Option<Bounds>,
@@ -168,6 +169,7 @@ impl GpuScene {
             device,
             queue,
             layer,
+            graph: Default::default(),
             items: BTreeMap::new(),
             instance_data: Vec::new(),
             coverage: None,
@@ -333,6 +335,49 @@ impl GpuScene {
         Ok(())
     }
 
+    /// 一批同样式的矩形共用一个槽位。调用方可按空间或区块分组，仅更新有移动的区块。
+    pub fn rectangles(
+        &mut self,
+        layer: i32,
+        id: u32,
+        rows: &[f32],
+        style: &[f32],
+    ) -> Result<(), JsValue> {
+        if !rows.len().is_multiple_of(4)
+            || style.len() != 9
+            || style[8] < 0.
+            || !rows.iter().chain(style).all(|v| v.is_finite())
+        {
+            return Err("无效的矩形参数".into());
+        }
+        if rows.is_empty() {
+            self.remove(layer, id);
+            return Ok(());
+        }
+        let mut bounds = Bounds {
+            left: rows[0],
+            top: rows[1],
+            right: rows[0],
+            bottom: rows[1],
+        };
+        let mut data = Vec::with_capacity(rows.len() / 4 * STRIDE);
+        for row in rows.chunks_exact(4) {
+            let (x, y, w, h) = (row[0], row[1], row[2], row[3]);
+            if w < 0. || h < 0. {
+                return Err("矩形尺寸不能为负".into());
+            }
+            bounds.include(x, y);
+            bounds.include(x + w, y + h);
+            data.extend_from_slice(row);
+            data.extend_from_slice(&style[..4]);
+            data.extend_from_slice(&[style[8], 0., -2., 1.]);
+            data.extend_from_slice(&style[4..8]);
+            data.extend_from_slice(&[0., -1.]);
+        }
+        self.set((layer, id), Item { bounds, data });
+        Ok(())
+    }
+
     /// 删除单个图元。撤回临时连线或重复删除时无需重建其余场景。
     pub fn remove(&mut self, layer: i32, id: u32) {
         if let Some(old) = self.items.remove(&(layer, id)) {
@@ -443,5 +488,62 @@ impl GpuScene {
     /// 最近一次提交的实例数，包含预取区域内的图片、文字与线段。
     pub fn instances(&self) -> usize {
         self.instance_data.len() / STRIDE
+    }
+}
+
+/// 交互接口只传紧凑数字列。绘制缓存失效、设备主题切换均不会重排业务 ID。
+#[wasm_bindgen]
+impl GpuScene {
+    pub fn reset_graph(&mut self) {
+        self.graph = Default::default();
+    }
+    pub fn graph_nodes(&mut self, data: &[f32]) {
+        self.graph.nodes(data);
+    }
+    pub fn graph_edges(&mut self, data: &[f32]) -> bool {
+        self.graph.edges(data)
+    }
+    pub fn graph_remove(&mut self, nodes: &[u32], edges: &[u32]) {
+        self.graph.remove(nodes, edges);
+    }
+    pub fn graph_flush(&mut self) -> Vec<u32> {
+        self.graph.flush()
+    }
+    pub fn graph_ports(&self, id: u32) -> Vec<f32> {
+        self.graph.ports(id)
+    }
+    pub fn graph_parts(&mut self, id: u32, parts: &[f32]) {
+        self.graph.parts(id, parts);
+    }
+    pub fn graph_route(&mut self, id: u32, layer: i32, slot: u32, labels: &[f32]) {
+        let path = self.items.get(&(layer, slot)).map_or(&[][..], |i| &i.data);
+        self.graph.route(id, path, STRIDE, labels);
+    }
+    pub fn graph_query(&self, edges: bool, rect: &[f32], ratio: f32) -> Vec<u32> {
+        let Ok(r) = rect.try_into() else {
+            return Vec::new();
+        };
+        self.graph.query(edges, crate::topology::Rect(r), ratio)
+    }
+    pub fn graph_hit(&self, x: f32, y: f32, r: f32) -> Vec<u32> {
+        self.graph.hit(x, y, r)
+    }
+    pub fn graph_selection(&mut self, ids: &[u32]) -> Vec<u32> {
+        self.graph.selection(ids)
+    }
+    pub fn begin_drag(&mut self, id: u32, x: f32, y: f32) -> bool {
+        self.graph.begin_drag(id, x, y)
+    }
+    pub fn drag_to(&mut self, x: f32, y: f32, end: bool) -> Vec<f32> {
+        self.graph.drag_to(x, y, end)
+    }
+    pub fn camera(&self, args: &[f64]) -> Vec<f64> {
+        args.try_into()
+            .map(crate::topology::Topology::camera)
+            .unwrap_or_default()
+    }
+    /// 获取新交换链纹理用于同步导出，避免读取浏览器已回收的上一帧。
+    pub fn invalidate_frame(&mut self) {
+        self.cached_view = None;
     }
 }

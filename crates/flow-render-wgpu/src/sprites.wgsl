@@ -20,6 +20,22 @@ struct Vertex {
               @location(4) options: vec2f) -> Vertex {
     let uv = array<vec2f, 6>(vec2f(0,0),vec2f(1,0),vec2f(0,1),
                             vec2f(0,1),vec2f(1,0),vec2f(1,1))[index];
+    // -2 表示缩略图的纯色矩形，轮廓以屏幕像素为单位。保留半像素边缘供覆盖率计算。
+    if size_page_alpha.z < -1.5 {
+        let size = origin_dx.zw * camera.zoom * camera.scale;
+        let pad = (size_page_alpha.x * camera.scale + 1.0) * 0.5;
+        let local = uv * (size + 2.0 * pad) - pad;
+        let pos = origin_dx.xy + local / (camera.zoom * camera.scale);
+        let screen = (pos * camera.zoom + camera.pan) / camera.size;
+        var rect: Vertex;
+        rect.position = vec4f(screen * vec2f(2,-2) + vec2f(-1,1),0,1);
+        rect.texel = local;
+        rect.world = size;
+        rect.tile = dy_uv;
+        rect.style = vec4f(-2.0, size_page_alpha.x * camera.scale * 0.5, 0.0, 0.0);
+        rect.clip = clip;
+        return rect;
+    }
     // 负页号表示向量线段。按屏幕像素扩大半个抗锯齿区域，避免全景时细线消失。
     if size_page_alpha.z < 0.0 {
         let factor = camera.zoom * camera.scale;
@@ -58,6 +74,15 @@ struct Vertex {
 }
 
 @fragment fn fs(v: Vertex) -> @location(0) vec4f {
+    if v.style.x < -1.5 {
+        let edge = min(v.texel, v.world - v.texel);
+        let outer = clamp(edge + v.style.y + 0.5, vec2f(0), vec2f(1));
+        let inner = clamp(edge - v.style.y + 0.5, vec2f(0), vec2f(1));
+        let fill = inner.x * inner.y;
+        let a = v.tile.a * fill;
+        let b = v.clip.a * (outer.x * outer.y - fill);
+        return vec4f(v.tile.rgb * a + v.clip.rgb * b, a + b);
+    }
     // 连续路径的每段携带累计弧长，虚线不会在折点或曲线细分处从头开始。
     if v.style.x < 0.0 {
         let p = v.texel;

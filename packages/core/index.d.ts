@@ -88,10 +88,34 @@ export interface GpuTile { readonly width: number; readonly height: number; read
 export interface GpuScene {
   readonly canvas: HTMLCanvasElement;
   readonly renderer: "webgpu";
+  /** 以世界坐标设置节点 [编号,左,上,右,下] 和边 [编号,起点,终点,折点左,上,右,下]，无折点使用 1,1,0,0。 */
+  setGraph(nodes: ArrayLike<number>, edges?: ArrayLike<number>): Uint32Array;
+  updateNodes(nodes: ArrayLike<number>): void;
+  updateEdges(edges: ArrayLike<number>): void;
+  removeGraph(nodes: Iterable<number>, edges: Iterable<number>): void;
+  /** 批量完成重排，返回需重新计算走线的边。 */
+  flushGraph(): Uint32Array;
+  /** 返回两组 [x,y,方向x,方向y]。 */
+  ports(id: number): Float32Array;
+  /** 节点局部命中区 [子编号,左,上,右,下]。 */
+  setParts(id: number, parts: ArrayLike<number>): void;
+  /** path 的键与端口标签世界矩形 [左,上,右,下]。 */
+  setRoute(id: number, key?: unknown, labels?: ArrayLike<number>): void;
+  queryRect(rect: { left:number; top:number; right:number; bottom:number }, ratio?:number, edges?:boolean): Uint32Array;
+  hitTest(x: number, y: number, radius?: number): {kind:"node"|"edge"; id:number; part:number} | null;
+  setSelection(ids: Iterable<number>): Uint32Array;
+  beginDrag(id:number, x:number, y:number): boolean;
+  dragTo(x:number, y:number, end?:boolean): Point | null;
+  panBy(view:Viewport, dx:number, dy:number): Viewport;
+  zoomAt(view:Viewport, x:number, y:number, zoom:number): Viewport;
+  drawText(key:unknown, layer:number, text:string, style:Point & {font:string; color:string; width:number; height:number; density?:number; dx?:[number,number]; dy?:[number,number]; opacity?:number}): void;
+  exportImage(view:Viewport & {width:number; height:number; dpr?:number}): HTMLCanvasElement;
   /** 相同键复用既有图片，paint 不参与连续帧绘制。 */
   texture(key: unknown, width: number, height: number, paint: (ctx: CanvasRenderingContext2D) => void, density?: number): GpuTile;
   /** dx 和 dy 是从左上角分别指向右上角和左下角的世界坐标向量。 */
   sprite(key: unknown, layer: number, tile: GpuTile, placement: Point & { dx?: [number,number]; dy?: [number,number]; opacity?: number }): void;
+  /** 每行 [左,上,宽,高]，描边宽度以 CSS 像素表示。 */
+  rectangles(key:unknown, layer:number, rows:Float32Array, style:{ fill:number[]; stroke:number[]; width?:number }):void;
   /** 颜色为归一化的 RGBA 分量。路径支持直线、折线及三次曲线。 */
   path(key: unknown, layer: number, segments: Array<{ start: Point; end: Point; control1?: Point; control2?: Point }>,
     style: { color: [number,number,number,number]; width: number; dash?: number[] }): void;

@@ -290,7 +290,7 @@ JS 代码
 
 ## 自定义 WebGPU 画布
 
-`rust-canvas-engine@0.2.0-dlab.4` 额外导出 `createGpuScene(canvas, { signal })`。调用方提供未取得其他上下文的 HTMLCanvasElement。适用于已具有自己的设备、路径、选区和手势体系的编辑器。保留原来的 `createFlow` 卡片 API。
+`rust-canvas-engine@0.2.0-dlab.6` 额外导出 `createGpuScene(canvas, { signal })`。调用方提供未取得其他上下文的 HTMLCanvasElement。适用于已具有自己的设备、路径、选区和手势体系的编辑器。保留原来的 `createFlow` 卡片 API。
 
 1. 在支持 WebGPU 的安全上下文调用。创建失败会拒绝 Promise。每张画布有独立的表面、图集和实例，WASM 编译结果共享。
 2. 用 `texture(key, width, height, paint, density)` 在离屏图集写入图片或字形。尺寸使用 CSS 像素，默认采样倍率为 2。相同键只绘制一次，内容和字体变化时要更换键。传入可安全上传的同源或已授权跨域图片。这里的 2D 上下文只制作纹理，屏幕输出由 WebGPU 完成。
@@ -320,3 +320,13 @@ async function mountLabel(canvas, signal) {
 ```
 
 没有 WebGPU 时，可显式调用 `createCanvas2DRenderer(context, { signal })` 创建原有卡片引擎的兼容渲染器。此 API 与自定义 GPU 场景具有不同的输入协议，使用完毕需要调用 `free()`。
+
+### 自定义拓扑交互
+
+同一画布调用 `setGraph(nodes, edges)` 一次，或在数据分批到达时调用 `updateNodes`、`updateEdges`、`removeGraph`，最后 `flushGraph()`。节点和边各用独立的稳定整数槽位，范围为 1 到 16777215。坐标统一使用世界像素。每个节点占 5 列（槽位、左、上、右、下），每条边占 7 列（槽位、起点、终点和手动折点的左上右下界）。没有折点可写 1、1、0、0。删除节点时连带移除它的边。
+
+- `queryRect(rect, ratio, edges)` 返回窗口相交项，设备框选可传覆盖比例。首次挂载和越过预取区时创建可见实例，未移动的相机无需反复重传所有图元。
+- `flushGraph()` 返回需刷新走线的槽位，`ports(id)` 给出两组端点位置和出线方向。先画 `path`，再调用 `setRoute(id, key, labels)` 复用同一组细分线段进行命中。离开窗口后可省略 key 释放精确命中缓存。
+- `setParts` 接受设备内的子区域。命中顺序为设备及其局部矩形、端口标签、线段。`hitTest` 的半径为世界像素，固定屏幕热区需除以相机倍率。`setSelection` 返回变化的设备槽位。
+- `beginDrag` 和 `dragTo` 返回未施加业务限制的候选位置，宿主叠加吸附、访问权限和区域约束后通过 `updateNodes` 交回。结束时传入第三个参数 true。相机使用 `panBy` 和 `zoomAt`。
+- `drawText` 在图集中缓存文字，`rectangles` 批量绘制纯色缩略图。`exportImage` 提交指定相机并同步复制 WebGPU 表面。导出屏外区域时宿主先提交相应实例，导出完成后恢复原窗口。`clear` 仅清理图元及纹理，替换拓扑使用 `setGraph`，卸载时调用 `destroy`。
