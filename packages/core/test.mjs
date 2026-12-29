@@ -39,7 +39,10 @@ test("自定义场景保留实例编号，移动不重复上传图集，取消�
       return {
         getContext() {
           return {
-            canvas: this, save() {}, restore() {}, translate() {}, scale() {},
+            canvas: this,
+            // 使用与浏览器相同的 RGBA 字节长度，覆盖分级、分块上传的边界。
+            getImageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+            save() {}, restore() {}, translate() {}, scale() {},
             beginPath() {}, rect() {}, clip() {}, clearRect() {}, drawImage() {},
           };
         },
@@ -50,7 +53,11 @@ test("自定义场景保留实例编号，移动不重复上传图集，取消�
   const device = {
     sprite(layer, id) { calls.push(["put", layer, id]); },
     remove(layer, id) { calls.push(["remove", layer, id]); },
-    upload(_, page, level) { uploads.push([page, level]); },
+    upload(data, page, level, top, bottom) {
+      assert.ok(bottom > top && bottom - top <= 256);
+      assert.equal(data.byteLength, (2048 >> level) * 4 * (bottom - top));
+      uploads.push([page, level, top, bottom]);
+    },
     draw() { return 0; },
     instances() { return 1; },
     free() { calls.push(["free"]); },
@@ -64,7 +71,17 @@ test("自定义场景保留实例编号，移动不重复上传图集，取消�
   scene.draw(view);
   scene.sprite("device", 2, tile, { x: 100, y: 0 });
   scene.draw(view);
-  assert.deepEqual(uploads, [[0, 0], [0, 1], [0, 2], [0, 3]]);
+  assert.deepEqual(uploads.map(u => u.slice(0, 2)), [[0, 0], [0, 1], [0, 2], [0, 3]]);
+  // 追加大图块时只读取新行，连续块首尾衔接。移动图元不重传任何图块。
+  const last = uploads[0][3];
+  uploads.length = 0;
+  scene.texture("poster", 320, 300, () => {});
+  scene.draw(view);
+  const parts = uploads.filter(u => u[1] === 0);
+  assert.equal(parts.length, 3);
+  assert.equal(parts[0][2], last);
+  assert.equal(parts[0][3], parts[1][2]);
+  assert.equal(parts[1][3], parts[2][2]);
   scene.remove("device");
   controller.abort();
   scene.destroy();

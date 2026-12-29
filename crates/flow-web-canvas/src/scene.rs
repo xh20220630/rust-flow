@@ -1,7 +1,7 @@
 //! 自定义拓扑场景。宿主提供样式和世界坐标，Rust 保留实例、细分路径并裁剪视口。
 //! 字形和图片只在首次出现时写入图集，平移缩放不要求重新提交场景。
 use flow_design::{
-    sprites::{PAGE_SIZE, PAGES, STRIDE, SpriteFrame, SpriteLayer},
+    sprites::{PAGE_SIZE, PAGES, RetainedFrame, STRIDE, SpriteFrame, SpriteLayer},
     wgpu::*,
 };
 use std::collections::BTreeMap;
@@ -141,7 +141,7 @@ impl GpuScene {
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format: self.config.format,
-                usage: TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+                usage: TextureUsages::COPY_SRC | TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             })
@@ -155,7 +155,7 @@ impl GpuScene {
     pub async fn create(canvas: HtmlCanvasElement) -> Result<Self, JsValue> {
         let (surface, mut config, device, queue) = crate::gpu::open_surface(canvas).await?;
         // 浏览器每帧提供新表面。缓存保留在 GPU 中，不将图像读回 WASM 或 JS。
-        config.usage |= TextureUsages::COPY_SRC | TextureUsages::COPY_DST;
+        config.usage |= TextureUsages::COPY_DST;
         config.alpha_mode = CompositeAlphaMode::PreMultiplied;
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let layer = SpriteLayer::with_mipmaps(&device, config.format);
@@ -178,33 +178,35 @@ impl GpuScene {
         })
     }
 
-    /// 上传本次新增的图集行。图集在 GPU 内扩容，已有页的纹理坐标始终有效。
+    /// 上传新增的图集行。一页最多 2048 像素宽，批量写入避免每级贴图都创建外部图像和颜色转换管线。
     pub fn upload(
         &mut self,
-        source: HtmlCanvasElement,
+        mut bytes: Vec<u8>,
         page: u32,
         level: u32,
         top: u32,
         bottom: u32,
     ) -> Result<(), JsValue> {
-        if page >= PAGES
-            || level >= 4
-            || source.width() != PAGE_SIZE >> level
-            || top >= bottom
-            || bottom > source.height()
-            || bottom > PAGE_SIZE >> level
-        {
+        if page >= PAGES || level >= 4 || top >= bottom || bottom > PAGE_SIZE >> level {
             return Err("无效的图集区域".into());
+        }
+        let width = PAGE_SIZE >> level;
+        if bytes.len() != (width * 4 * (bottom - top)) as usize {
+            return Err("图集像素长度不匹配".into());
+        }
+        // ImageData 返回直通 alpha；预乘后再做双线性插值，保证透明字形边缘不出现黑边。
+        for pixel in bytes.chunks_exact_mut(4) {
+            let alpha = pixel[3] as u16;
+            if alpha < 255 {
+                for channel in &mut pixel[..3] {
+                    *channel = ((*channel as u16 * alpha + 127) / 255) as u8;
+                }
+            }
         }
         self.layer
             .reserve(&self.device, &self.queue, bottom << level, page + 1);
-        self.queue.copy_external_image_to_texture(
-            &CopyExternalImageSourceInfo {
-                source: ExternalImageSource::HTMLCanvasElement(source),
-                origin: Origin2d { x: 0, y: top },
-                flip_y: false,
-            },
-            CopyExternalImageDestInfo {
+        self.queue.write_texture(
+            TexelCopyTextureInfo {
                 texture: &self.layer.atlas,
                 mip_level: level,
                 origin: Origin3d {
@@ -213,11 +215,15 @@ impl GpuScene {
                     z: page,
                 },
                 aspect: TextureAspect::All,
-                color_space: PredefinedColorSpace::Srgb,
-                premultiplied_alpha: true,
+            },
+            &bytes,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * width),
+                rows_per_image: None,
             },
             Extent3d {
-                width: PAGE_SIZE >> level,
+                width,
                 height: bottom - top,
                 depth_or_array_layers: 1,
             },
@@ -355,6 +361,9 @@ impl GpuScene {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.configured = true;
+        } else if self.damage.is_none() && self.cached_view == Some([x, y, zoom, scale]) {
+            // 重复的尺寸通知和布局回调无需重新申请浏览器绘制表面。
+            return Ok(0);
         }
         use CurrentSurfaceTexture as Status;
         let frame = match self.surface.get_current_texture() {
@@ -396,7 +405,11 @@ impl GpuScene {
             self.coverage = patch.is_none().then_some(coverage);
             self.damage = None;
         }
-        let target = frame.texture.create_view(&Default::default());
+        let target = self
+            .snapshot
+            .as_ref()
+            .unwrap_or(&frame.texture)
+            .create_view(&Default::default());
         let args = SpriteFrame {
             target: &target,
             size,
@@ -405,31 +418,24 @@ impl GpuScene {
             scale,
             data: &self.instance_data,
         };
-        let stats = if rebuild {
+        let stats = if let Some(cache) = &self.snapshot {
+            self.layer.render_retained(
+                &self.device,
+                &self.queue,
+                args,
+                rebuild,
+                RetainedFrame {
+                    cache,
+                    output: &frame.texture,
+                    patch: patch.map(|(origin, extent, _)| (origin, extent)),
+                },
+            )
+        } else if rebuild {
             self.layer.render(&self.device, &self.queue, args)
         } else {
             self.layer.redraw(&self.device, &self.queue, args)
         };
-        if let Some(cache) = &self.snapshot {
-            let mut encoder = self.device.create_command_encoder(&Default::default());
-            let mut src = frame.texture.as_image_copy();
-            let mut dst = cache.as_image_copy();
-            if let Some((origin, extent, _)) = patch {
-                // 只将本次更新的矩形覆盖到旧图，再把合成结果交给浏览器显示。
-                src.origin = origin;
-                dst.origin = origin;
-                encoder.copy_texture_to_texture(src, dst, extent);
-                encoder.copy_texture_to_texture(
-                    cache.as_image_copy(),
-                    frame.texture.as_image_copy(),
-                    cache.size(),
-                );
-            } else {
-                encoder.copy_texture_to_texture(src, dst, cache.size());
-            }
-            self.queue.submit([encoder.finish()]);
-            self.cached_view = Some(camera);
-        }
+        self.cached_view = Some(camera);
         self.queue.present(frame);
         Ok(stats.geometry_bytes as i32)
     }

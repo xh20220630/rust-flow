@@ -11,10 +11,18 @@ pub struct SpriteLayer {
     camera: Buffer,
     sampler: Sampler,
     pipeline: RenderPipeline,
+    erase: Option<RenderPipeline>,
     bindings: BindGroup,
     instances: Buffer,
     previous: Vec<f32>,
     last_camera: Option<Camera>,
+}
+
+/// 自定义画布对同一张纹理增量更新，再一次性提交给浏览器表面。
+pub struct RetainedFrame<'a> {
+    pub cache: &'a Texture,
+    pub output: &'a Texture,
+    pub patch: Option<(Origin3d, Extent3d)>,
 }
 
 pub struct SpriteFrame<'a> {
@@ -180,6 +188,34 @@ impl SpriteLayer {
             multiview_mask: None,
             cache: None,
         });
+        // 只有启用多级图集的自定义场景会保留上一帧，普通白板无需创建额外管线。
+        let erase = (levels > 1).then(|| {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("Flow erase damaged rectangle"),
+                layout: None,
+                vertex: VertexState {
+                    module: &module,
+                    entry_point: Some("erase_vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &module,
+                    entry_point: Some("erase_fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                multisample: Default::default(),
+                depth_stencil: None,
+                multiview_mask: None,
+                cache: None,
+            })
+        });
         let atlas = Self::texture(device, height, layers, levels);
         let camera = buffer(device, size_of::<Camera>() as u64, BufferUsages::UNIFORM);
         let sampler = device.create_sampler(&SamplerDescriptor {
@@ -194,6 +230,7 @@ impl SpriteLayer {
             sampler,
             camera,
             pipeline,
+            erase,
             bindings,
             instances: buffer(device, 4096, BufferUsages::VERTEX),
             previous: Vec::new(),
@@ -202,12 +239,24 @@ impl SpriteLayer {
     }
 
     pub fn render(&mut self, device: &Device, queue: &Queue, frame: SpriteFrame<'_>) -> FrameStats {
-        self.submit(device, queue, frame, true)
+        self.submit(device, queue, frame, true, None)
     }
 
     /// 相机在预取区内移动时，沿用已提交的实例缓冲，避免在 CPU 上再次比较全图。
     pub fn redraw(&mut self, device: &Device, queue: &Queue, frame: SpriteFrame<'_>) -> FrameStats {
-        self.submit(device, queue, frame, false)
+        self.submit(device, queue, frame, false, None)
+    }
+
+    /// 在持久表面更新可见图元。调用方提供与缓存匹配的视图，以及物理像素坐标的脏区。
+    pub fn render_retained(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        frame: SpriteFrame<'_>,
+        sync: bool,
+        retained: RetainedFrame<'_>,
+    ) -> FrameStats {
+        self.submit(device, queue, frame, sync, Some(retained))
     }
 
     /// 只有图元或预取范围发生变化时才比较和上传几何数据。
@@ -217,6 +266,7 @@ impl SpriteLayer {
         queue: &Queue,
         frame: SpriteFrame<'_>,
         sync: bool,
+        retained: Option<RetainedFrame<'_>>,
     ) -> FrameStats {
         let mut stats = FrameStats::default();
         let camera = Camera {
@@ -261,26 +311,50 @@ impl SpriteLayer {
         let count = self.previous.len() / STRIDE;
         let mut encoder = device.create_command_encoder(&Default::default());
         {
+            let patch = retained.as_ref().and_then(|r| r.patch);
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: frame.target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: Operations {
-                        load: LoadOp::Clear(Color::TRANSPARENT),
+                        load: if patch.is_some() {
+                            LoadOp::Load
+                        } else {
+                            LoadOp::Clear(Color::TRANSPARENT)
+                        },
                         store: StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
+            if let Some((origin, size)) = patch {
+                // 擦除和重绘共用裁剪矩形，半透明图元跨过脏区时不会在相邻像素上反复叠加。
+                pass.set_scissor_rect(origin.x, origin.y, size.width, size.height);
+                pass.set_pipeline(
+                    self.erase
+                        .as_ref()
+                        .expect("retained sprites require mipmaps"),
+                );
+                pass.draw(0..3, 0..1);
+                stats.draw_calls += 1;
+            }
             if count != 0 {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &self.bindings, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..6, 0..count as u32);
-                stats.draw_calls = 1;
+                stats.draw_calls += 1;
                 stats.pieces_written = count;
             }
+        }
+        // 表面内容在 present 后不保证保留。复用同一个 encoder，避免来回拷贝和二次 submit。
+        if let Some(retained) = retained {
+            encoder.copy_texture_to_texture(
+                retained.cache.as_image_copy(),
+                retained.output.as_image_copy(),
+                retained.cache.size(),
+            );
         }
         queue.submit([encoder.finish()]);
         stats

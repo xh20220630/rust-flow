@@ -84,3 +84,12 @@ struct Vertex {
     let uv = clamp(texel, v.tile.xy, v.tile.zw) / vec2f(textureDimensions(atlas));
     return textureSampleLevel(atlas, linear_sampler, uv, i32(v.style.x), max(0.0, v.style.z - 1.0)) * alpha;
 }
+
+// 局部更新先在裁剪矩形内覆盖透明色。使用独立的无混合管线，避免透明源色保留旧像素。
+@vertex fn erase_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let position = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3))[index];
+    return vec4f(position, 0, 1);
+}
+@fragment fn erase_fs() -> @location(0) vec4f {
+    return vec4f(0);
+}

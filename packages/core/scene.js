@@ -11,7 +11,7 @@ function makeAtlas(doc, gpu) {
       if (!pages[page]) {
         const canvas = doc.createElement("canvas");
         canvas.width = canvas.height = SIZE;
-        const ctx = canvas.getContext("2d");
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
         if (!ctx) throw new Error("无法创建字形图集");
         pages.push({ canvas, ctx, rows: [], used: 0, top: SIZE, bottom: 0 });
       }
@@ -30,6 +30,14 @@ function makeAtlas(doc, gpu) {
       return { page, x: x + BORDER, y: y + BORDER };
     }
     throw new RangeError("WebGPU 图集已满，请释放不再使用的图块或降低栅格倍率");
+  }
+  /** 只读取 CPU 离屏缓存的新增行。分块限制桥接时单次 WASM 暂存空间，避免按整页增长。 */
+  function upload(ctx, page, level, top, bottom) {
+    for (let y = top; y < bottom; y += 256) {
+      const end = Math.min(y + 256, bottom);
+      const { data } = ctx.getImageData(0, y, SIZE >> level, end - y);
+      gpu.upload(data, page, level, y, end);
+    }
   }
   return {
     /** paint 仅在纹理键发生变化时执行。宿主用 CSS 像素绘制，内部处理采样倍率。 */
@@ -62,19 +70,19 @@ function makeAtlas(doc, gpu) {
         // 仅更新与新图块相交的行。每次缩小一半，避免大倍率缩放时直接丢掉细小字形。
         const top = sheet.top & ~7, bottom = Math.ceil(sheet.bottom / 8) * 8;
         let source = sheet.canvas;
-        gpu.upload(source, i, 0, top, bottom);
+        upload(sheet.ctx, i, 0, top, bottom);
         for (let level = 1; level < 4; level++) {
           const size = SIZE >> level;
           if (!scratch[level]) {
             const small = doc.createElement("canvas");
             small.width = small.height = size;
-            scratch[level] = small.getContext("2d");
+            scratch[level] = small.getContext("2d", { willReadFrequently: true });
           }
           const ctx = scratch[level], y = top >> level, h = (bottom - top) >> level;
           ctx.clearRect(0, y, size, h);
           ctx.drawImage(source, 0, 2*y, 2*size, 2*h, 0, y, size, h);
           source = ctx.canvas;
-          gpu.upload(source, i, level, y, y + h);
+          upload(ctx, i, level, y, y + h);
         }
         sheet.top = SIZE;
         sheet.bottom = 0;
