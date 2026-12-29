@@ -125,6 +125,8 @@ pub(crate) struct Topology {
     drag: Option<(Id, Point, Point)>,
     dirty: HashSet<Id>,
     moved: HashSet<Id>,
+    /// 一次手势只保留每台设备最初的矩形，途经位置不会污染避障脏区。
+    origins: HashMap<Id, Rect>,
     parts: HashMap<Id, Vec<(u32, Rect)>>,
 }
 
@@ -150,6 +152,52 @@ impl Topology {
             }
         }
     }
+    /// 预览只移动已连接端口，不做端口换面，也不让沿途交叉线失效。
+    /// 新增设备仍需正常布局，防止协作快照缺少锚点。松手后统一处理尺寸变化。
+    pub fn preview_nodes(&mut self, rows: &[f32]) {
+        for row in rows.chunks_exact(5) {
+            let id = row[0] as Id;
+            let next = Rect(row[1..].try_into().unwrap());
+            let Some(&old) = self.nodes.boxes.get(&id) else {
+                self.nodes(row);
+                continue;
+            };
+            if old == next {
+                continue;
+            }
+            self.origins.entry(id).or_insert(old);
+            self.nodes.set(id, next);
+            for &key in self.adjacent.get(&id).into_iter().flatten() {
+                let edge = self.links.get_mut(&key).unwrap();
+                let end = usize::from(edge.ends[1] == id);
+                let port = &mut edge.ports[end];
+                port[0] += next.0[0] - old.0[0];
+                port[1] += next.0[1] - old.0[1];
+                self.dirty.insert(key);
+            }
+        }
+    }
+
+    /// 在最后一次预览写入后、flush 前调用。一次性恢复正常布局并检查起点和落点。
+    /// 取消拖动时宿主先写回原位，此时只恢复关联端口，不打扰经过的其他线。
+    pub fn finish_moves(&mut self) {
+        for (id, old) in std::mem::take(&mut self.origins) {
+            let Some(&rect) = self.nodes.boxes.get(&id) else {
+                continue;
+            };
+            if old != rect {
+                self.dirty.extend(self.edges.query(old.expand(12.), 0.));
+                self.dirty.extend(self.edges.query(rect.expand(12.), 0.));
+            }
+            self.moved.insert(id);
+            for &key in self.adjacent.get(&id).into_iter().flatten() {
+                self.moved.extend(self.links[&key].ends);
+                // 端口保持同侧时坐标已经是最终值，预览线仍需切换到正式路径。
+                self.dirty.insert(key);
+            }
+        }
+    }
+
     /// 先解绑旧邻接。对端被移除时同样要重排剩下的接口。
     fn unlink(&mut self, id: Id) {
         if let Some(old) = self.links.remove(&id) {
@@ -173,6 +221,9 @@ impl Topology {
             }
             if let Some(rect) = self.nodes.boxes.get(&id) {
                 self.dirty.extend(self.edges.query(rect.expand(12.), 0.));
+            }
+            if let Some(origin) = self.origins.remove(&id) {
+                self.dirty.extend(self.edges.query(origin.expand(12.), 0.));
             }
             self.nodes.remove(id);
             self.parts.remove(&id);
@@ -261,8 +312,12 @@ impl Topology {
                     let px = if dx == 0. { t } else { (dx + 1.) / 2. };
                     let py = if dy == 0. { t } else { (dy + 1.) / 2. };
                     let edge = self.links.get_mut(&key).unwrap();
-                    edge.ports[out] = [x + (r - x) * px, y + (s - y) * py, dx, dy];
-                    self.dirty.insert(key);
+                    let port = [x + (r - x) * px, y + (s - y) * py, dx, dy];
+                    // 对端参与排序不代表它的每条线都改变了位置。
+                    if edge.ports[out] != port {
+                        edge.ports[out] = port;
+                        self.dirty.insert(key);
+                    }
                 }
             }
         }
@@ -359,6 +414,20 @@ impl Topology {
         }
         line.map_or_else(Vec::new, |id| vec![2, id, 0])
     }
+    /// 框选和区域移动只读选中设备的邻接表。只在源端收集，双向和并行连线各返回一次。
+    pub fn internal_edges(&self, ids: &[Id]) -> Vec<Id> {
+        let group: HashSet<_> = ids.iter().copied().collect();
+        let mut result = Vec::new();
+        for &id in &group {
+            for &key in self.adjacent.get(&id).into_iter().flatten() {
+                let [source, target] = self.links[&key].ends;
+                if source == id && group.contains(&target) {
+                    result.push(key);
+                }
+            }
+        }
+        result
+    }
     pub fn selection(&mut self, ids: &[Id]) -> Vec<Id> {
         let next = ids
             .iter()
@@ -412,6 +481,8 @@ mod tests {
         assert_eq!(g.hit(149., 54., 5.), [2, 1, 0]);
         assert!(g.hit(150., 60., 5.).is_empty());
         assert_eq!(g.query(false, Rect([80., 0., 250., 100.]), 0.3), [2]);
+        assert_eq!(g.internal_edges(&[1, 1, 2, 99]), [1]);
+        assert!(g.internal_edges(&[2, 99]).is_empty());
         assert_eq!(g.selection(&[1, 99]), [1]);
         assert!(g.begin_drag(1, 5., 6.));
         assert_eq!(g.drag_to(-5., 20., true), [-10., 14.]);
@@ -464,5 +535,35 @@ mod tests {
         scene.remove(&[1], &[]);
         assert!(scene.drag_to(0., 0., false).is_empty());
         assert!(scene.query(true, window, 0.).is_empty());
+    }
+
+    /// 从一条无关线移向第三条线，跨过中间线。只有起点和终点需要重新判断避障。
+    #[test]
+    fn motion_excludes_passed_edges_and_restores_cancelled_ports() {
+        let mut g = Topology::default();
+        g.nodes(&[1., 50., 0., 60., 10., 2., 600., 0., 610., 10.]);
+        for i in 0..3 {
+            let y = i as f32 * 200.;
+            let id = 3. + i as f32 * 2.;
+            g.nodes(&[id, 0., y, 10., y + 10., id + 1., 100., y, 110., y + 10.]);
+            assert!(g.edges(&[i as f32 + 2., id, id + 1., 1., 1., 0., 0.]));
+        }
+        assert!(g.edges(&[1., 1., 2., 1., 1., 0., 0.]));
+        g.flush();
+        let original = g.ports(1);
+        g.preview_nodes(&[1., 50., 200., 60., 210.]);
+        assert_eq!(g.flush(), [1]);
+        assert_eq!(g.ports(1)[1], original[1] + 200.);
+        g.preview_nodes(&[1., 50., 0., 60., 10.]);
+        g.finish_moves();
+        assert_eq!(g.flush(), [1]);
+        assert_eq!(g.ports(1), original);
+        g.preview_nodes(&[1., 50., 200., 60., 210.]);
+        g.flush();
+        g.preview_nodes(&[1., 50., 400., 60., 410.]);
+        g.finish_moves();
+        let mut changed = g.flush();
+        changed.sort_unstable();
+        assert_eq!(changed, [1, 2, 4]);
     }
 }

@@ -91,6 +91,10 @@ export interface GpuScene {
   /** 以世界坐标设置节点 [编号,左,上,右,下] 和边 [编号,起点,终点,折点左,上,右,下]，无折点使用 1,1,0,0。 */
   setGraph(nodes: ArrayLike<number>, edges?: ArrayLike<number>): Uint32Array;
   updateNodes(nodes: ArrayLike<number>): void;
+  /** 预览批量移动，仅更新关联端点。 */
+  previewNodes(nodes: ArrayLike<number>): void;
+  /** 结束预览，在 flushGraph 前统一计算端口与待避障边。 */
+  finishMoves(): void;
   updateEdges(edges: ArrayLike<number>): void;
   removeGraph(nodes: Iterable<number>, edges: Iterable<number>): void;
   /** 批量完成重排，返回需重新计算走线的边。 */
@@ -103,6 +107,8 @@ export interface GpuScene {
   setRoute(id: number, key?: unknown, labels?: ArrayLike<number>): void;
   queryRect(rect: { left:number; top:number; right:number; bottom:number }, ratio?:number, edges?:boolean): Uint32Array;
   hitTest(x: number, y: number, radius?: number): {kind:"node"|"edge"; id:number; part:number} | null;
+  /** 按设备邻接表查询选区或区域内部的连线，忽略未知设备及重复编号。 */
+  internalEdges(ids: Iterable<number>): Uint32Array;
   setSelection(ids: Iterable<number>): Uint32Array;
   beginDrag(id:number, x:number, y:number): boolean;
   dragTo(x:number, y:number, end?:boolean): Point | null;

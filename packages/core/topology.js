@@ -30,6 +30,10 @@ export function bindTopology(gpu, slots) {
       return gpu.graph_flush();
     },
     updateNodes(rows) { gpu.graph_nodes(records(rows, 5, 1)); },
+    /** 设备移动预览，列格式与 updateNodes 相同。每帧 flushGraph 只刷新关联端点。 */
+    previewNodes(rows) { gpu.graph_preview_nodes(records(rows, 5, 1)); },
+    /** 松手或撤回复位后调用。下一次 flushGraph 合并整次移动影响的连线。 */
+    finishMoves() { gpu.graph_finish_moves(); },
     updateEdges(rows) {
       if (!gpu.graph_edges(records(rows, 7, 3))) throw new RangeError("连接端点不存在或相同");
     },
@@ -49,6 +53,8 @@ export function bindTopology(gpu, slots) {
       const [kind, id, part] = gpu.graph_hit(x, y, radius);
       return kind ? { kind: kind === 1 ? "node" : "edge", id, part } : null;
     },
+    /** 返回两端都在指定设备集合内的连线编号，不修改选择状态。 */
+    internalEdges(ids) { return gpu.graph_internal_edges(Uint32Array.from(ids)); },
     setSelection(ids) { return gpu.graph_selection(Uint32Array.from(ids)); },
     beginDrag(id, x, y) { return gpu.begin_drag(id, x, y); },
     dragTo(x, y, end = false) {

@@ -500,6 +500,14 @@ impl GpuScene {
     pub fn graph_nodes(&mut self, data: &[f32]) {
         self.graph.nodes(data);
     }
+    /// 只提交临时坐标，避免拖动时重算沿途障碍与相邻设备的端口。
+    pub fn graph_preview_nodes(&mut self, data: &[f32]) {
+        self.graph.preview_nodes(data);
+    }
+    /// 接受本次手势最后一批坐标，下一次 flush 返回需重新走线的边。
+    pub fn graph_finish_moves(&mut self) {
+        self.graph.finish_moves();
+    }
     pub fn graph_edges(&mut self, data: &[f32]) -> bool {
         self.graph.edges(data)
     }
@@ -527,6 +535,10 @@ impl GpuScene {
     }
     pub fn graph_hit(&self, x: f32, y: f32, r: f32) -> Vec<u32> {
         self.graph.hit(x, y, r)
+    }
+    /// 查询任意设备集合内部的连接，保留当前画布选区。
+    pub fn graph_internal_edges(&self, ids: &[u32]) -> Vec<u32> {
+        self.graph.internal_edges(ids)
     }
     pub fn graph_selection(&mut self, ids: &[u32]) -> Vec<u32> {
         self.graph.selection(ids)
