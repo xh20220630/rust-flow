@@ -5,6 +5,9 @@ use wgpu::*;
 pub const PAGE_SIZE: u32 = 2048;
 pub const PAGES: u32 = 6;
 pub const STRIDE: usize = 18;
+// 以固定的 18 MiB 分段绑定，避免超大画布占用超过单个 storage binding 上限。
+const BATCH_ROWS: usize = 1 << 18;
+const BATCH_BYTES: u64 = (BATCH_ROWS * STRIDE * size_of::<f32>()) as u64;
 
 pub struct SpriteLayer {
     pub atlas: Texture,
@@ -14,6 +17,8 @@ pub struct SpriteLayer {
     erase: Option<RenderPipeline>,
     bindings: BindGroup,
     instances: Buffer,
+    /// 非空时按连续顶点批量绘制，省去软件适配器逐实例调度数万个小矩形的开销。
+    batches: Vec<BindGroup>,
     previous: Vec<f32>,
     last_camera: Option<Camera>,
 }
@@ -44,6 +49,38 @@ fn changed(old: &[f32], new: &[f32]) -> std::ops::Range<usize> {
 }
 
 impl SpriteLayer {
+    /// 缓冲扩容时重新建立视图。每段起点按设备要求对齐，末段只绑定实际分配的字节。
+    fn instance_buffer(
+        device: &Device,
+        pipeline: &RenderPipeline,
+        bytes: u64,
+        batch: bool,
+    ) -> (Buffer, Vec<BindGroup>) {
+        if !batch {
+            return (buffer(device, bytes, BufferUsages::VERTEX), Vec::new());
+        }
+        let instances = buffer(device, bytes, BufferUsages::STORAGE);
+        let layout = pipeline.get_bind_group_layout(1);
+        let batches = (0..bytes)
+            .step_by(BATCH_BYTES as usize)
+            .map(|offset| {
+                device.create_bind_group(&BindGroupDescriptor {
+                    label: Some("Flow sprite batch"),
+                    layout: &layout,
+                    entries: &[BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::Buffer(BufferBinding {
+                            buffer: &instances,
+                            offset,
+                            size: BufferSize::new(BATCH_BYTES.min(bytes - offset)),
+                        }),
+                    }],
+                })
+            })
+            .collect();
+        (instances, batches)
+    }
+
     pub fn new(device: &Device, format: TextureFormat) -> Self {
         Self::with_capacity(device, format, PAGE_SIZE, PAGES, 1)
     }
@@ -159,17 +196,25 @@ impl SpriteLayer {
         levels: u32,
     ) -> Self {
         let module = device.create_shader_module(include_wgsl!("sprites.wgsl"));
+        // 只改变自定义画布的提交方式。设备无法提供顶点只读存储时仍使用原实例数据。
+        let limits = device.limits();
+        let batch = levels > 1
+            && limits.max_storage_buffers_in_vertex_stage > 0
+            && limits.max_storage_buffer_binding_size >= BATCH_BYTES
+            && BATCH_BYTES
+                .is_multiple_of(u64::from(limits.min_storage_buffer_offset_alignment).max(1));
+        let instance_layout = [Some(VertexBufferLayout {
+            array_stride: (STRIDE * size_of::<f32>()) as u64,
+            step_mode: VertexStepMode::Instance,
+            attributes: &vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2],
+        })];
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("Flow whiteboard"),
             layout: None,
             vertex: VertexState {
                 module: &module,
-                entry_point: Some("vs"),
-                buffers: &[Some(VertexBufferLayout {
-                    array_stride: (STRIDE * size_of::<f32>()) as u64,
-                    step_mode: VertexStepMode::Instance,
-                    attributes: &vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2],
-                })],
+                entry_point: Some(if batch { "batch_vs" } else { "vs" }),
+                buffers: if batch { &[] } else { &instance_layout },
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {
@@ -225,6 +270,7 @@ impl SpriteLayer {
             ..Default::default()
         });
         let bindings = Self::bind(device, &pipeline, &atlas, &camera, &sampler);
+        let (instances, batches) = Self::instance_buffer(device, &pipeline, 4096, batch);
         Self {
             atlas,
             sampler,
@@ -232,7 +278,8 @@ impl SpriteLayer {
             pipeline,
             erase,
             bindings,
-            instances: buffer(device, 4096, BufferUsages::VERTEX),
+            instances,
+            batches,
             previous: Vec::new(),
             last_camera: None,
         }
@@ -286,7 +333,12 @@ impl SpriteLayer {
             let data = frame.data;
             let bytes = size_of_val(data) as u64;
             if bytes > self.instances.size() {
-                self.instances = buffer(device, bytes.next_power_of_two(), BufferUsages::VERTEX);
+                (self.instances, self.batches) = Self::instance_buffer(
+                    device,
+                    &self.pipeline,
+                    bytes.next_power_of_two(),
+                    !self.batches.is_empty(),
+                );
                 self.previous.clear();
             }
             // 拖动时端口和设备通常相隔很远。按实例块比较，避免上传首尾之间全部静态连线。
@@ -342,9 +394,19 @@ impl SpriteLayer {
             if count != 0 {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &self.bindings, &[]);
-                pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..6, 0..count as u32);
-                stats.draw_calls += 1;
+                if self.batches.is_empty() {
+                    pass.set_vertex_buffer(0, self.instances.slice(..));
+                    pass.draw(0..6, 0..count as u32);
+                    stats.draw_calls += 1;
+                } else {
+                    // 按绑定段重置顶点序号，绝不重排同一层内的半透明图元。
+                    for (batch, start) in self.batches.iter().zip((0..count).step_by(BATCH_ROWS)) {
+                        pass.set_bind_group(1, batch, &[]);
+                        let rows = BATCH_ROWS.min(count - start) as u32;
+                        pass.draw(0..(6 * rows), 0..1);
+                        stats.draw_calls += 1;
+                    }
+                }
                 stats.pieces_written = count;
             }
         }

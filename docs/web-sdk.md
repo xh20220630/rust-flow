@@ -290,7 +290,7 @@ JS 代码
 
 ## 自定义 WebGPU 画布
 
-`rust-canvas-engine@0.2.0-dlab.8` 额外导出 `createGpuScene(canvas, { signal })`。调用方提供未取得其他上下文的 HTMLCanvasElement。适用于已具有自己的设备、路径、选区和手势体系的编辑器。保留原来的 `createFlow` 卡片 API。
+`rust-canvas-engine@0.2.0-dlab.9` 额外导出 `createGpuScene(canvas, { signal })`。调用方提供未取得其他上下文的 HTMLCanvasElement。适用于已具有自己的设备、路径、选区和手势体系的编辑器。保留原来的 `createFlow` 卡片 API。
 
 1. 在支持 WebGPU 的安全上下文调用。创建失败会拒绝 Promise。每张画布有独立的表面、图集和实例，WASM 编译结果共享。
 2. 用 `texture(key, width, height, paint, density)` 在离屏图集写入图片或字形。尺寸使用 CSS 像素，默认采样倍率为 2。相同键只绘制一次，内容和字体变化时要更换键。传入可安全上传的同源或已授权跨域图片。这里的 2D 上下文只制作纹理，屏幕输出由 WebGPU 完成。
@@ -332,3 +332,4 @@ async function mountLabel(canvas, signal) {
 - 连续移动设备时用 `previewNodes(rows)` 写入世界坐标，每帧调用 `flushGraph()` 获取需要随动的边。松手后先写入最终位置，再调用 `finishMoves()` 和 `flushGraph()`，此时才重新排序端口、查询起点和落点影响的连线。取消手势时先用 `previewNodes` 写回原位，再走相同的结束流程。
 - `beginDrag` 和 `dragTo` 返回未施加业务限制的候选位置，宿主叠加吸附、访问权限和区域约束后通过 `previewNodes` 交回。结束时传入第三个参数 true。相机使用 `panBy` 和 `zoomAt`。
 - `drawText` 在图集中缓存文字，`rectangles` 批量绘制纯色缩略图。`exportImage` 提交指定相机并同步复制 WebGPU 表面。导出屏外区域时宿主先提交相应实例，导出完成后恢复原窗口。`clear` 仅清理图元及纹理，替换拓扑使用 `setGraph`，卸载时调用 `destroy`。
+- `rectangles` 使用稳定的分块键和行顺序时，等长更新只将变更行的新旧矩形计入重绘范围。相机不变时会对相交块继续按行裁剪。支持顶点存储缓冲区的设备按原画家顺序批量读取图元，单个绑定最多容纳 262,144 个图元，超出时自动分段。其他设备沿用实例管线。

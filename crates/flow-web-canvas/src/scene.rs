@@ -59,6 +59,55 @@ impl Bounds {
 struct Item {
     bounds: Bounds,
     data: Vec<f32>,
+    /// 只有批量矩形里的各行能独立裁剪。路径和图集的四个坐标列含义不同。
+    rectangles: bool,
+}
+
+/// 缩略图每行的前四列是世界坐标和宽高，描边的像素留白由 patch 统一扩展。
+fn rectangle_bounds(row: &[f32]) -> Bounds {
+    Bounds {
+        left: row[0],
+        top: row[1],
+        right: row[0] + row[2],
+        bottom: row[1] + row[3],
+    }
+}
+
+impl Item {
+    /// 块内仅移动个别设备时，脏区只包含变化行的原位置和落点。整块刷新仍用于增删和换类型。
+    fn invalidate(&self, old: &Self, damage: &mut Option<Bounds>) {
+        if self.rectangles && old.rectangles && self.data.len() == old.data.len() {
+            for (before, after) in old
+                .data
+                .chunks_exact(STRIDE)
+                .zip(self.data.chunks_exact(STRIDE))
+            {
+                if before != after {
+                    Bounds::merge(damage, rectangle_bounds(before));
+                    Bounds::merge(damage, rectangle_bounds(after));
+                }
+            }
+        } else {
+            Bounds::merge(damage, old.bounds);
+            Bounds::merge(damage, self.bounds);
+        }
+    }
+
+    /// 先按块剔除，再逐行筛选与局部擦除范围相交的矩形，保留原有叠放顺序。
+    fn append_visible(&self, area: Bounds, partial: bool, target: &mut Vec<f32>) {
+        if !self.bounds.intersects(area) {
+            return;
+        }
+        if partial && self.rectangles && !area.contains(self.bounds) {
+            for row in self.data.chunks_exact(STRIDE) {
+                if rectangle_bounds(row).intersects(area) {
+                    target.extend_from_slice(row);
+                }
+            }
+        } else {
+            target.extend_from_slice(&self.data);
+        }
+    }
 }
 
 /// 透明 WebGPU 表面与独立图集。每个实例仅属于当前画布，销毁不影响其他编辑器。
@@ -86,9 +135,10 @@ impl GpuScene {
             if old.data == item.data {
                 return;
             }
-            Bounds::merge(&mut self.damage, old.bounds);
+            item.invalidate(old, &mut self.damage);
+        } else {
+            Bounds::merge(&mut self.damage, item.bounds);
         }
-        Bounds::merge(&mut self.damage, item.bounds);
         self.items.insert(key, item);
     }
 
@@ -254,6 +304,7 @@ impl GpuScene {
         self.set(
             (layer, id),
             Item {
+                rectangles: false,
                 bounds,
                 data: values.to_vec(),
             },
@@ -328,6 +379,7 @@ impl GpuScene {
         self.set(
             (layer, id),
             Item {
+                rectangles: false,
                 bounds: bounds.expand(width),
                 data,
             },
@@ -374,7 +426,14 @@ impl GpuScene {
             data.extend_from_slice(&style[4..8]);
             data.extend_from_slice(&[0., -1.]);
         }
-        self.set((layer, id), Item { bounds, data });
+        self.set(
+            (layer, id),
+            Item {
+                bounds,
+                data,
+                rectangles: true,
+            },
+        );
         Ok(())
     }
 
@@ -442,9 +501,7 @@ impl GpuScene {
             let coverage = patch.map_or_else(|| area.expand(192. / zoom), |(_, _, bounds)| bounds);
             self.instance_data.clear();
             for item in self.items.values() {
-                if item.bounds.intersects(coverage) {
-                    self.instance_data.extend_from_slice(&item.data);
-                }
+                item.append_visible(coverage, patch.is_some(), &mut self.instance_data);
             }
             // 小块实例不能作为后续相机移动时的全景缓冲。
             self.coverage = patch.is_none().then_some(coverage);
@@ -558,4 +615,33 @@ impl GpuScene {
     pub fn invalidate_frame(&mut self) {
         self.cached_view = None;
     }
+}
+
+/// 同一个缩略图块中有两台相距极远的设备，移动其一不能重绘整个块。
+#[test]
+fn overview_damage_is_limited_to_changed_rows() {
+    let group = |x: f32| {
+        let mut data = vec![0.; 2 * STRIDE];
+        data[..4].copy_from_slice(&[x, 0., 100., 40.]);
+        data[STRIDE..STRIDE + 4].copy_from_slice(&[10000., 0., 100., 40.]);
+        let bounds = Bounds {
+            left: x,
+            top: 0.,
+            right: 10100.,
+            bottom: 40.,
+        };
+        Item {
+            bounds,
+            data,
+            rectangles: true,
+        }
+    };
+    let mut damage = None;
+    let next = group(150.);
+    next.invalidate(&group(0.), &mut damage);
+    let area = damage.unwrap();
+    assert_eq!((area.left, area.right), (0., 250.));
+    let mut out = Vec::new();
+    next.append_visible(area, true, &mut out);
+    assert_eq!(out, next.data[..STRIDE]);
 }

@@ -1,6 +1,6 @@
 {
   "name": "rust-canvas-engine",
-  "version": "0.2.0-dlab.8",
+  "version": "0.2.0-dlab.9",
   "description": "Embeddable Rust flow diagrams for the web, powered by WebAssembly and WebGPU",
   "license": "Apache-2.0",
   "repository": {

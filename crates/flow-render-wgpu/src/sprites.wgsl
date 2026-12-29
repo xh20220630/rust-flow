@@ -14,10 +14,27 @@ struct Vertex {
     @location(4) @interpolate(flat) clip: vec4f,
 }
 
+// 自定义画布按原始 18 个 f32 的紧凑格式读取，避免 vec4 结构体补齐到 80 字节。
+// 连续六个顶点属于同一个图元。顺序与实例管线一致，透明叠加仍遵循图层顺序。
+@group(1) @binding(0) var<storage, read> pieces: array<vec2f>;
+
+@vertex fn batch_vs(@builtin(vertex_index) index: u32) -> Vertex {
+    let i = (index / 6u) * 9u;
+    return project(index % 6u, vec4f(pieces[i], pieces[i+1u]), vec4f(pieces[i+2u], pieces[i+3u]),
+                   vec4f(pieces[i+4u], pieces[i+5u]), vec4f(pieces[i+6u], pieces[i+7u]), pieces[i+8u]);
+}
+
+// 保留普通白板和无法在顶点阶段使用存储缓冲区的设备所需的实例入口。
 @vertex fn vs(@builtin(vertex_index) index: u32,
               @location(0) origin_dx: vec4f, @location(1) dy_uv: vec4f,
               @location(2) size_page_alpha: vec4f, @location(3) clip: vec4f,
               @location(4) options: vec2f) -> Vertex {
+    return project(index, origin_dx, dy_uv, size_page_alpha, clip, options);
+}
+
+// 两种顶点来源共用投影与像素覆盖计算，缩略图的填充、边框及线条均无须近似。
+fn project(index: u32, origin_dx: vec4f, dy_uv: vec4f, size_page_alpha: vec4f,
+           clip: vec4f, options: vec2f) -> Vertex {
     let uv = array<vec2f, 6>(vec2f(0,0),vec2f(1,0),vec2f(0,1),
                             vec2f(0,1),vec2f(1,0),vec2f(1,1))[index];
     // -2 表示缩略图的纯色矩形，轮廓以屏幕像素为单位。保留半像素边缘供覆盖率计算。
