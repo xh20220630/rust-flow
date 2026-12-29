@@ -57,3 +57,9 @@ React 和 Vue 的独立包分别为 `rust-canvas-engine-react`、`rust-canvas-en
 - `fitView()`、`zoomBy(factor, anchor?)`、`panBy(dx, dy)`、`setViewport({ x, y, zoom })`、`getViewport()` 控制视口。锚点和平移量以画布内的 CSS 像素计，缩放范围 0.05 至 3。
 - 默认 `renderer: "auto"` 优先使用 WebGPU，初始化不可用时切换到 Canvas 2D。可显式指定 `"canvas2d"` 或 `"webgpu"`。通过 `flow.renderer` 读取实际后端。WebGPU 需 HTTPS 或本机安全上下文。两个后端均需要浏览器支持 WebAssembly。严格 CSP 需允许 WASM 编译。
 - 创建失败时 Promise 会拒绝。绘制错误交给 `onError(error)`。完整类型见 `index.d.ts`。
+
+## 自定义拓扑场景
+
+设备、端口和连线由宿主定义时，调用 `await createScene({ ownerDocument, signal })`，挂载返回的 `scene.canvas`，用 `scene.renderer` 查看实际后端。默认优先使用 WebGPU，非安全上下文或 WebGPU 初始化失败时自动使用 Canvas 2D。两种模式共用 Rust WASM 的图元、命中、拖动、视口和导出接口。宿主负责提交图元和调用 `draw`，离开时取消 `signal` 或调用 `destroy()` 并移除画布。
+
+可用 `renderer` 显式指定 `"canvas2d"` 或 `"webgpu"`。已有画布且要求只使用 WebGPU 时仍可调用 `createGpuScene(canvas, { signal })`。显式指定的后端初始化失败会拒绝 Promise。

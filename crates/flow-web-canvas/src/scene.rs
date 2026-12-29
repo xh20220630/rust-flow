@@ -6,7 +6,10 @@ use flow_design::{
 };
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
-use web_sys::HtmlCanvasElement;
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+
+mod canvas2d;
+use canvas2d::CanvasTarget;
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -110,20 +113,31 @@ impl Item {
     }
 }
 
-/// 透明 WebGPU 表面与独立图集。每个实例仅属于当前画布，销毁不影响其他编辑器。
+/// 两种后端共用同一份拓扑、图元和失效区域。保留原有导出名以兼容显式创建 WebGPU 的调用方。
 #[wasm_bindgen]
 pub struct GpuScene {
+    target: Target,
+    graph: crate::topology::Topology,
+    items: BTreeMap<(i32, u32), Item>,
+    damage: Option<Bounds>,
+    // 修改 canvas 宽高会清空 2D 位图，即便相机没有改变也必须重绘。
+    cached_view: Option<([f32; 4], u32, u32)>,
+}
+
+/// 每个画布只持有所选后端的资源，2D 模式不申请 GPU 设备和交换链。
+enum Target {
+    WebGpu(Box<WebGpuTarget>),
+    Canvas2d(CanvasTarget),
+}
+
+struct WebGpuTarget {
     surface: Surface<'static>,
     config: SurfaceConfiguration,
     device: Device,
     queue: Queue,
     layer: SpriteLayer,
-    graph: crate::topology::Topology,
-    items: BTreeMap<(i32, u32), Item>,
     instance_data: Vec<f32>,
     coverage: Option<Bounds>,
-    damage: Option<Bounds>,
-    cached_view: Option<[f32; 4]>,
     snapshot: Option<Texture>,
     configured: bool,
 }
@@ -143,9 +157,13 @@ impl GpuScene {
     }
 
     /// 只为相机不变、占屏面积足够小的变更创建局部重绘区。向外取整再多留两像素覆盖抗锯齿。
-    fn patch(&self, view: [f32; 4]) -> Option<(Origin3d, Extent3d, Bounds)> {
-        let image = self.snapshot.as_ref()?;
-        if self.cached_view != Some(view) {
+    fn patch(
+        &self,
+        view: [f32; 4],
+        width: u32,
+        height: u32,
+    ) -> Option<(Origin3d, Extent3d, Bounds)> {
+        if self.cached_view != Some((view, width, height)) {
             return None;
         }
         let [x, y, zoom, scale] = view;
@@ -153,8 +171,8 @@ impl GpuScene {
         let screen = |p: f32, offset: f32| (p * zoom + offset) * scale;
         let left = (screen(bounds.left, x).floor() - 2.).max(0.) as u32;
         let top = (screen(bounds.top, y).floor() - 2.).max(0.) as u32;
-        let right = ((screen(bounds.right, x).ceil() + 2.) as u32).min(image.width());
-        let bottom = ((screen(bounds.bottom, y).ceil() + 2.) as u32).min(image.height());
+        let right = ((screen(bounds.right, x).ceil() + 2.) as u32).min(width);
+        let bottom = ((screen(bounds.bottom, y).ceil() + 2.) as u32).min(height);
         if left >= right || top >= bottom {
             return None;
         }
@@ -163,7 +181,7 @@ impl GpuScene {
             height: bottom - top,
             depth_or_array_layers: 1,
         };
-        if size.width * size.height * 2 > image.width() * image.height() {
+        if size.width * size.height * 2 > width * height {
             return None;
         }
         Some((
@@ -176,10 +194,11 @@ impl GpuScene {
             bounds.expand(5. / (scale * zoom)),
         ))
     }
+}
 
+impl WebGpuTarget {
     /// 缓存单层透明颜色。超大视口直接绘制，限制额外显存。重新配置时不能沿用旧的图像。
     fn resize_cache(&mut self, width: u32, height: u32) {
-        self.cached_view = None;
         self.snapshot = (width * height <= 10_000_000).then(|| {
             self.device.create_texture(&TextureDescriptor {
                 label: Some("Flow retained scene"),
@@ -213,21 +232,41 @@ impl GpuScene {
         if let Some(error) = scope.pop().await {
             return Err(error.to_string().into());
         }
-        Ok(Self {
+        Ok(Self::new(Target::WebGpu(Box::new(WebGpuTarget {
             surface,
             config,
             device,
             queue,
             layer,
-            graph: Default::default(),
-            items: BTreeMap::new(),
             instance_data: Vec::new(),
             coverage: None,
-            damage: None,
-            cached_view: None,
             snapshot: None,
             configured: false,
-        })
+        }))))
+    }
+
+    /// 保持初始化时的拓扑、图层和缓存状态一致，不让宿主复制两份场景。
+    fn new(target: Target) -> Self {
+        Self {
+            target,
+            graph: Default::default(),
+            items: BTreeMap::new(),
+            damage: None,
+            cached_view: None,
+        }
+    }
+
+    /// 绑定已有的透明 2D 上下文，沿用相同的图元提交和 WASM 交互接口。
+    pub fn from_canvas2d(ctx: CanvasRenderingContext2d) -> Self {
+        Self::new(Target::Canvas2d(CanvasTarget::new(ctx)))
+    }
+
+    /// 图集由宿主增量填充，2D 后端直接引用同一页，避免像素读回和逐帧上传。
+    pub fn set_page(&mut self, page: u32, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+        let Target::Canvas2d(target) = &mut self.target else {
+            return Err("仅 Canvas 2D 支持直接绑定图集页".into());
+        };
+        target.set_page(page, canvas)
     }
 
     /// 上传新增的图集行。一页最多 2048 像素宽，批量写入避免每级贴图都创建外部图像和颜色转换管线。
@@ -239,6 +278,9 @@ impl GpuScene {
         top: u32,
         bottom: u32,
     ) -> Result<(), JsValue> {
+        let Target::WebGpu(gpu) = &mut self.target else {
+            return Err("仅 WebGPU 需要上传图集像素".into());
+        };
         if page >= PAGES || level >= 4 || top >= bottom || bottom > PAGE_SIZE >> level {
             return Err("无效的图集区域".into());
         }
@@ -255,11 +297,11 @@ impl GpuScene {
                 }
             }
         }
-        self.layer
-            .reserve(&self.device, &self.queue, bottom << level, page + 1);
-        self.queue.write_texture(
+        gpu.layer
+            .reserve(&gpu.device, &gpu.queue, bottom << level, page + 1);
+        gpu.queue.write_texture(
             TexelCopyTextureInfo {
-                texture: &self.layer.atlas,
+                texture: &gpu.layer.atlas,
                 mip_level: level,
                 origin: Origin3d {
                     x: 0,
@@ -444,7 +486,7 @@ impl GpuScene {
         }
     }
 
-    /// 物理像素尺寸和 CSS 相机分开传入。缓冲区内的相机移动只写 uniform。
+    /// 两种后端共用物理像素尺寸、CSS 相机和局部重绘范围。
     /// 返回本帧上传的几何字节数。负值表示表面暂不可用，调用方可在下一帧重试。
     pub fn draw(&mut self, width: u32, height: u32, view: &[f32]) -> Result<i32, JsValue> {
         let &[x, y, zoom, scale] = view else {
@@ -455,33 +497,9 @@ impl GpuScene {
             || scale <= 0.
             || width == 0
             || height == 0
-            || width.max(height) > self.device.limits().max_texture_dimension_2d
         {
             return Err("无效的画布尺寸或倍率".into());
         }
-        if !self.configured || width != self.config.width || height != self.config.height {
-            self.resize_cache(width, height);
-            self.config.width = width;
-            self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
-            self.configured = true;
-        } else if self.damage.is_none() && self.cached_view == Some([x, y, zoom, scale]) {
-            // 重复的尺寸通知和布局回调无需重新申请浏览器绘制表面。
-            return Ok(0);
-        }
-        use CurrentSurfaceTexture as Status;
-        let frame = match self.surface.get_current_texture() {
-            Status::Success(frame) => frame,
-            Status::Suboptimal(frame) => {
-                self.configured = false;
-                frame
-            }
-            Status::Outdated | Status::Timeout | Status::Occluded => {
-                self.configured = false;
-                return Ok(-1);
-            }
-            _ => return Err("WebGPU 表面已丢失".into()),
-        };
         let size = [width as f32 / scale, height as f32 / scale];
         let area = Bounds {
             left: -x / zoom,
@@ -489,25 +507,69 @@ impl GpuScene {
             right: (size[0] - x) / zoom,
             bottom: (size[1] - y) / zoom,
         };
-        // 大幅放大时重新裁剪，避免一直携带全景中的屏外节点。滚轮微调使用预取区。
         let camera = [x, y, zoom, scale];
-        let patch = self.patch(camera);
+        let frame_key = (camera, width, height);
+        let unchanged = self.damage.is_none() && self.cached_view == Some(frame_key);
+        let mut patch = self.patch(camera, width, height);
+        let gpu = match &mut self.target {
+            Target::Canvas2d(canvas) => {
+                if !unchanged {
+                    canvas.draw(&self.items, frame_key, area, patch)?;
+                    self.cached_view = Some(frame_key);
+                    self.damage = None;
+                }
+                // 图集和几何均未上传至 GPU。
+                return Ok(0);
+            }
+            Target::WebGpu(gpu) => gpu,
+        };
+        if width.max(height) > gpu.device.limits().max_texture_dimension_2d {
+            return Err("超出 WebGPU 纹理尺寸限制".into());
+        }
+        if !gpu.configured || width != gpu.config.width || height != gpu.config.height {
+            self.cached_view = None;
+            gpu.resize_cache(width, height);
+            patch = None;
+            gpu.config.width = width;
+            gpu.config.height = height;
+            gpu.surface.configure(&gpu.device, &gpu.config);
+            gpu.configured = true;
+        } else if unchanged {
+            return Ok(0);
+        }
+        if gpu.snapshot.is_none() {
+            patch = None;
+        }
+        use CurrentSurfaceTexture as Status;
+        let frame = match gpu.surface.get_current_texture() {
+            Status::Success(frame) => frame,
+            Status::Suboptimal(frame) => {
+                gpu.configured = false;
+                frame
+            }
+            Status::Outdated | Status::Timeout | Status::Occluded => {
+                gpu.configured = false;
+                return Ok(-1);
+            }
+            _ => return Err("WebGPU 表面已丢失".into()),
+        };
+        // 大幅放大时重新裁剪，避免一直携带全景中的屏外节点。滚轮微调使用预取区。
         let rebuild = self.damage.is_some()
-            || self.coverage.is_none_or(|old| {
+            || gpu.coverage.is_none_or(|old| {
                 !old.contains(area) || old.right - old.left > 3. * (area.right - area.left)
             });
         if rebuild {
             // 局部更新仍按完整图层次序绘制相交图元，不会擦除相邻设备或重叠的线。
             let coverage = patch.map_or_else(|| area.expand(192. / zoom), |(_, _, bounds)| bounds);
-            self.instance_data.clear();
+            gpu.instance_data.clear();
             for item in self.items.values() {
-                item.append_visible(coverage, patch.is_some(), &mut self.instance_data);
+                item.append_visible(coverage, patch.is_some(), &mut gpu.instance_data);
             }
             // 小块实例不能作为后续相机移动时的全景缓冲。
-            self.coverage = patch.is_none().then_some(coverage);
+            gpu.coverage = patch.is_none().then_some(coverage);
             self.damage = None;
         }
-        let target = self
+        let target = gpu
             .snapshot
             .as_ref()
             .unwrap_or(&frame.texture)
@@ -518,12 +580,12 @@ impl GpuScene {
             pan: [x, y],
             zoom,
             scale,
-            data: &self.instance_data,
+            data: &gpu.instance_data,
         };
-        let stats = if let Some(cache) = &self.snapshot {
-            self.layer.render_retained(
-                &self.device,
-                &self.queue,
+        let stats = if let Some(cache) = &gpu.snapshot {
+            gpu.layer.render_retained(
+                &gpu.device,
+                &gpu.queue,
                 args,
                 rebuild,
                 RetainedFrame {
@@ -533,18 +595,21 @@ impl GpuScene {
                 },
             )
         } else if rebuild {
-            self.layer.render(&self.device, &self.queue, args)
+            gpu.layer.render(&gpu.device, &gpu.queue, args)
         } else {
-            self.layer.redraw(&self.device, &self.queue, args)
+            gpu.layer.redraw(&gpu.device, &gpu.queue, args)
         };
-        self.cached_view = Some(camera);
-        self.queue.present(frame);
+        self.cached_view = Some(frame_key);
+        gpu.queue.present(frame);
         Ok(stats.geometry_bytes as i32)
     }
 
-    /// 最近一次提交的实例数，包含预取区域内的图片、文字与线段。
+    /// 最近一次提交的图元实例数，WebGPU 包含预取区，2D 只计入实际绘制区域。
     pub fn instances(&self) -> usize {
-        self.instance_data.len() / STRIDE
+        match &self.target {
+            Target::WebGpu(gpu) => gpu.instance_data.len() / STRIDE,
+            Target::Canvas2d(canvas) => canvas.instances,
+        }
     }
 }
 
@@ -611,7 +676,7 @@ impl GpuScene {
             .map(crate::topology::Topology::camera)
             .unwrap_or_default()
     }
-    /// 获取新交换链纹理用于同步导出，避免读取浏览器已回收的上一帧。
+    /// 同步导出前强制重画整帧，避免读取浏览器已回收的交换链图像。
     pub fn invalidate_frame(&mut self) {
         self.cached_view = None;
     }

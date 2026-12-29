@@ -90,11 +90,50 @@ test("自定义场景保留实例编号，移动不重复上传图集，取消�
 });
 
 test("调用方取消后，自定义场景不会再初始化 WebGPU 或 2D 运行时", async () => {
-  const { createGpuScene, createCanvas2DRenderer } = await import("./index.js");
+  const { createScene, createGpuScene, createCanvas2DRenderer } = await import("./index.js");
   const signal = AbortSignal.abort();
+  await assert.rejects(createScene({ signal }), { name: "AbortError" });
+  await assert.rejects(createScene({ ownerDocument: { createElement() {} }, renderer: "unknown" }), /未知的渲染后端/);
   for (const create of [createGpuScene, createCanvas2DRenderer]) {
     await assert.rejects(create(null, { signal }), { name: "AbortError" });
   }
+});
+
+test("Canvas 2D 场景直接复用图集页和交互接口，尺寸变化后重新设置采样质量", async () => {
+  const { bindScene } = await import("./scene.js");
+  const pages = [], ctx = { imageSmoothingQuality: "low" };
+  // 不提供像素读回、纹理上传或 WebGPU 上下文，确保回退时不依赖这些能力。
+  const ownerDocument = {
+    createElement: () => ({
+      getContext: () => ({
+        save() {}, translate() {}, scale() {}, beginPath() {}, rect() {}, clip() {}, restore() {},
+      }),
+    }),
+  };
+  const canvas = { ownerDocument, dataset: {} };
+  const scene = bindScene(canvas, {
+    set_page: (index, sheet) => pages.push([index, sheet]),
+    graph_hit: () => new Uint32Array([1, 23, 0]),
+    draw: () => 0, instances: () => 0, free() {},
+  }, undefined, ctx);
+  const view = { width: 200, height: 100, x: 0, y: 0, zoom: 0.25 };
+  assert.equal(canvas.dataset.renderer, "canvas2d");
+  assert.equal(scene.renderer, "canvas2d");
+  assert.equal(scene.hitTest(10, 20, 1).id, 23);
+  scene.texture("a", 10, 10, () => {});
+  scene.texture("b", 10, 10, () => {});
+  assert.equal(pages.length, 1);
+  assert.equal(scene.draw(view).geometryBytes, 0);
+  assert.equal(ctx.imageSmoothingQuality, "medium");
+  ctx.imageSmoothingQuality = "low";
+  scene.draw({ ...view, width: 300 });
+  assert.equal(ctx.imageSmoothingQuality, "medium");
+  scene.clear();
+  assert.equal(pages[0][1].width, 0);
+  scene.texture("a", 10, 10, () => {});
+  assert.deepEqual(pages.map(([index]) => index), [0, 0]);
+  assert.notEqual(pages[0][1], pages[1][1]);
+  scene.destroy();
 });
 
 import { bindTopology } from "./topology.js";

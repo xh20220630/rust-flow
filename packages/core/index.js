@@ -33,9 +33,42 @@ export async function createGpuScene(canvas, { signal } = {}) {
   const { GpuScene } = await loadRuntime();
   signal?.throwIfAborted();
   const gpu = await GpuScene.create(canvas);
+  return attachScene(canvas, gpu, signal);
+}
+
+/**
+ * 为自定义图元选择渲染后端并返回尚未挂载的画布。auto 在非安全上下文、缺少
+ * WebGPU 或申请设备失败时使用 Canvas 2D。显式选择 WebGPU 时仍向宿主报告错误。
+ * WASM 加载和取消错误必须原样传出，避免在已卸载的页面重新创建场景。
+ */
+export async function createScene({ ownerDocument = globalThis.document, renderer = "auto", signal } = {}) {
+  signal?.throwIfAborted();
+  if (!ownerDocument?.createElement) throw new TypeError("需要画布所属的 Document");
+  if (!["auto", "webgpu", "canvas2d"].includes(renderer)) throw new TypeError("未知的渲染后端");
+  if (renderer === "webgpu") return createGpuScene(ownerDocument.createElement("canvas"), { signal });
+  const { GpuScene } = await loadRuntime();
+  signal?.throwIfAborted();
+  if (renderer === "auto" && globalThis.isSecureContext !== false && globalThis.navigator?.gpu) {
+    const canvas = ownerDocument.createElement("canvas");
+    let gpu;
+    try {
+      gpu = await GpuScene.create(canvas);
+    } catch {
+      signal?.throwIfAborted();
+      // 设备申请失败时 canvas 可能已经绑定了 webgpu 上下文，不能再对它调用 getContext("2d")。
+    }
+    if (gpu) return attachScene(canvas, gpu, signal);
+  }
+  const canvas = ownerDocument.createElement("canvas");
+  const ctx = context(canvas);
+  return attachScene(canvas, GpuScene.from_canvas2d(ctx), signal, ctx);
+}
+
+/** 异步获取设备期间宿主可能已卸载。绑定失败时释放已创建的 WASM 对象。 */
+function attachScene(canvas, gpu, signal, ctx) {
   try {
     signal?.throwIfAborted();
-    return bindScene(canvas, gpu, signal);
+    return bindScene(canvas, gpu, signal, ctx);
   } catch (error) {
     gpu.free();
     throw error;

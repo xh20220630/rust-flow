@@ -288,23 +288,26 @@ JS 代码
 8. 自定义模板节点：`node web/tests/template-smoke.mjs` 在真实无头 Chrome 中执行 `trunk build` 产物，验证 `div > img + title + detail` 的绘制描述、props 更新后的重新测量、长文本拆行、非法标签/样式拒绝，并在 1× 缩放下保存 DOM 预览与画布截图的对照（截图位于 `target/screenshots/`）。详见 [自定义节点模板渲染](custom-node-templates.md)。
 9. 自定义节点示例（VNode）：`node web/tests/custom-node-example-smoke.mjs` 打开 `/?example=custom-node`，验证三个 React Flow 风格 renderer 节点、两条连线和默认选中；卡片含阶段徽标、状态点、icon chip、标题、说明、`data.tags` 生成的标签 chips 与置信度进度条，第一张图片通过 Lorem Picsum 远程 URL 加载，另两张通过本地 URL 加载。随后更新 data 中的长标题与节点高度，验证 Rust 重新布局、换行后子节点不再重叠，并保存 `target/screenshots/custom-node-example-reflow.png`。
 
-## 自定义 WebGPU 画布
+## 自定义拓扑画布
 
-`rust-canvas-engine@0.2.0-dlab.9` 额外导出 `createGpuScene(canvas, { signal })`。调用方提供未取得其他上下文的 HTMLCanvasElement。适用于已具有自己的设备、路径、选区和手势体系的编辑器。保留原来的 `createFlow` 卡片 API。
+`rust-canvas-engine@0.2.0-dlab.11` 提供 `createScene({ ownerDocument, signal, renderer })`，供使用自定义设备、路径、选区和手势的编辑器调用。宿主负责把 `scene.canvas` 插入对应文档。每张画布有独立的图集和实例，WASM 编译结果共享。
 
-1. 在支持 WebGPU 的安全上下文调用。创建失败会拒绝 Promise。每张画布有独立的表面、图集和实例，WASM 编译结果共享。
-2. 用 `texture(key, width, height, paint, density)` 在离屏图集写入图片或字形。尺寸使用 CSS 像素，默认采样倍率为 2。相同键只绘制一次，内容和字体变化时要更换键。传入可安全上传的同源或已授权跨域图片。这里的 2D 上下文只制作纹理，屏幕输出由 WebGPU 完成。
+1. 默认使用 `auto`。非安全上下文或无 WebGPU 时直接选择 Canvas 2D。WebGPU 初始化失败时使用新画布创建 2D 上下文，避免复用已绑定其他上下文的画布。可用 `scene.renderer` 或画布的 `data-renderer` 查看实际后端。初始化完成后后端固定。取消、WASM 加载失败或指定后端不可用会拒绝 Promise。
+2. 用 `texture(key, width, height, paint, density)` 在离屏图集写入图片或字形。尺寸使用 CSS 像素，默认采样倍率为 2。相同键只绘制一次，内容和字体变化时要更换键。传入可安全绘制和导出的同源或已授权跨域图片。
 3. 调用 `sprite` 放置图块，调用 `path` 绘制线段或三次曲线，宽度和虚线间距按世界坐标设置。图元按层号和首次插入顺序绘制。同一个键会更新原实例，`remove` 只删除实例。
 4. 在帧回调中提交 `draw({width, height, x, y, zoom, dpr})`。画布左上角为屏幕原点，世界坐标乘以 zoom 再加上 x、y。暂时不可用时返回 null，宿主可下一帧重试。返回值中的 instances 是本次提交的实例数，局部更新时只统计重绘区域。
-5. 图集新增的纹理按行分块提交，移动实例复用已上传的图块。相机不变且脏区小于等于半屏时，在持久纹理的裁剪区内擦除并按原图层顺序重画，最后一次复制到浏览器表面。场景和相机均未变化时跳过提交。超过一千万物理像素的表面直接整屏绘制以限制显存。相机移动时执行视口裁剪，预取区内的移动复用已提交的实例。
+5. 两个后端共用 Rust 维护的图元、拓扑索引和相机。相机不变且变更范围不超过半屏时，按图层顺序重新绘制相交的图元。WebGPU 按行上传新增图集内容，在一千万物理像素以内保留缓存纹理。Canvas 2D 直接裁切离屏图集，在原位图内清除并重画变更区域，无需上传几何或读回图集像素。
 6. 图集最多六页，每页 2048 × 2048。移除实例不会立刻回收共享图块。内容批量变化时使用 `clear()`，之后重新提交图块和实例。容量不足会抛出 RangeError。离开页面调用 `destroy()` 或取消挂载信号。两者均可重复执行。
 
 ```js
-import { createGpuScene } from "rust-canvas-engine";
+import { createScene } from "rust-canvas-engine";
 
-/** 在宿主提供的画布上渲染一个标签和一段连线。宿主离开页面时取消 signal。 */
-async function mountLabel(canvas, signal) {
-  const scene = await createGpuScene(canvas, { signal });
+/** 在宿主容器内渲染标签和连线，卸载时宿主取消 signal。 */
+async function mountLabel(host, signal) {
+  const scene = await createScene({ ownerDocument: host.ownerDocument, signal });
+  signal.throwIfAborted();
+  host.append(scene.canvas);
+  signal.addEventListener("abort", () => scene.canvas.remove(), { once: true });
   const label = scene.texture("设备 A", 90, 24, ctx => {
     ctx.fillStyle = "#123456";
     ctx.font = "14px sans-serif";
@@ -314,12 +317,13 @@ async function mountLabel(canvas, signal) {
   scene.path("link", 1, [{ start: { x: 100, y: 36 }, end: { x: 226, y: 96 } }],
     { color: [0.1, 0.2, 0.4, 1], width: 2 });
   // 画布 CSS 尺寸由宿主设置，像素尺寸交给 SDK。
+  scene.canvas.style.cssText = "width:320px;height:180px";
   scene.draw({ width: 320, height: 180, x: 0, y: 0, zoom: 1, dpr: devicePixelRatio });
   return scene;
 }
 ```
 
-没有 WebGPU 时，可显式调用 `createCanvas2DRenderer(context, { signal })` 创建原有卡片引擎的兼容渲染器。此 API 与自定义 GPU 场景具有不同的输入协议，使用完毕需要调用 `free()`。
+需要固定后端时传入 `renderer` 为 `"canvas2d"` 或 `"webgpu"`。原有的 `createGpuScene(canvas, { signal })` 只接受未绑定其他上下文的画布，仍要求 WebGPU。内置卡片继续使用 `createFlow` 或 `createCanvas2DRenderer(context, { signal })`，后者需要手动调用 `free()`。
 
 ### 自定义拓扑交互
 
@@ -331,5 +335,5 @@ async function mountLabel(canvas, signal) {
 - `internalEdges(ids)` 按设备邻接表查询两端同属一组的连线，适用于框选边界和区域平移时的手动折点。设备和连线需先提交到交互模型，查询不改变当前选择。
 - 连续移动设备时用 `previewNodes(rows)` 写入世界坐标，每帧调用 `flushGraph()` 获取需要随动的边。松手后先写入最终位置，再调用 `finishMoves()` 和 `flushGraph()`，此时才重新排序端口、查询起点和落点影响的连线。取消手势时先用 `previewNodes` 写回原位，再走相同的结束流程。
 - `beginDrag` 和 `dragTo` 返回未施加业务限制的候选位置，宿主叠加吸附、访问权限和区域约束后通过 `previewNodes` 交回。结束时传入第三个参数 true。相机使用 `panBy` 和 `zoomAt`。
-- `drawText` 在图集中缓存文字，`rectangles` 批量绘制纯色缩略图。`exportImage` 提交指定相机并同步复制 WebGPU 表面。导出屏外区域时宿主先提交相应实例，导出完成后恢复原窗口。`clear` 仅清理图元及纹理，替换拓扑使用 `setGraph`，卸载时调用 `destroy`。
-- `rectangles` 使用稳定的分块键和行顺序时，等长更新只将变更行的新旧矩形计入重绘范围。相机不变时会对相交块继续按行裁剪。支持顶点存储缓冲区的设备按原画家顺序批量读取图元，单个绑定最多容纳 262,144 个图元，超出时自动分段。其他设备沿用实例管线。
+- `drawText` 在图集中缓存文字，`rectangles` 批量绘制纯色缩略图。`exportImage` 提交指定相机并同步复制当前画布。导出屏外区域时宿主先提交相应实例，导出完成后恢复原窗口。`clear` 仅清理图元及纹理，替换拓扑使用 `setGraph`，卸载时调用 `destroy`。
+- `rectangles` 使用稳定的分块键和行顺序时，等长更新只将变更行的新旧矩形计入重绘范围。相机不变时会对相交块继续按行裁剪。在 WebGPU 模式下，支持顶点存储缓冲区的设备按原画家顺序批量读取图元，单个绑定最多容纳 262,144 个图元，超出时自动分段。其他设备沿用实例管线。

@@ -85,9 +85,9 @@ export function createFlow(options: FlowOptions & { container: HTMLElement }): P
 /** 已上传的纹理句柄，仅在当前场景及当前图集生命周期内有效。 */
 export interface GpuTile { readonly width: number; readonly height: number; readonly page: number }
 /** 宿主按稳定键增量更新图元，层级从小到大，同层按插入顺序绘制。 */
-export interface GpuScene {
+export interface CanvasScene {
   readonly canvas: HTMLCanvasElement;
-  readonly renderer: "webgpu";
+  readonly renderer: FlowRenderer;
   /** 以世界坐标设置节点 [编号,左,上,右,下] 和边 [编号,起点,终点,折点左,上,右,下]，无折点使用 1,1,0,0。 */
   setGraph(nodes: ArrayLike<number>, edges?: ArrayLike<number>): Uint32Array;
   updateNodes(nodes: ArrayLike<number>): void;
@@ -131,6 +131,10 @@ export interface GpuScene {
   clear(): void;
   destroy(): void;
 }
+/** 自定义场景默认自动选择后端。宿主将返回的 canvas 挂入所属文档并负责帧调度。 */
+export declare function createScene(options?: { ownerDocument?: Document; renderer?: "auto" | FlowRenderer; signal?: AbortSignal }): Promise<CanvasScene>;
+/** 保留显式 WebGPU 入口的精确后端类型。 */
+export interface GpuScene extends CanvasScene { readonly renderer: "webgpu" }
 /** 显式选择 WebGPU。无可用设备或初始化失败时拒绝，由应用决定兼容策略。 */
 export declare function createGpuScene(canvas: HTMLCanvasElement, options?: { signal?: AbortSignal }): Promise<GpuScene>;
 

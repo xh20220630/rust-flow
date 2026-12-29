@@ -4,7 +4,7 @@ import { bindTopology } from "./topology.js";
 const SIZE = 2048, PAGES = 6, BORDER = 4;
 
 /** 分行放置图片和字形。仅把发生变化的行上传给 WebGPU，帧内的多次写入合并提交。 */
-function makeAtlas(doc, gpu) {
+function makeAtlas(doc, gpu, renderer) {
   const pages = [], scratch = [], cache = new Map();
   /** 按近似高度分组，避免一枚高图标占用整行文字的高度。 */
   function reserve(w, h) {
@@ -13,8 +13,10 @@ function makeAtlas(doc, gpu) {
       if (!pages[page]) {
         const canvas = doc.createElement("canvas");
         canvas.width = canvas.height = SIZE;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        // 2D 后端直接从图集绘制，无须建立面向像素读回的缓存。
+        const ctx = canvas.getContext("2d", { willReadFrequently: renderer === "webgpu" });
         if (!ctx) throw new Error("无法创建字形图集");
+        if (renderer === "canvas2d") gpu.set_page(page, canvas);
         pages.push({ canvas, ctx, rows: [], used: 0, top: SIZE, bottom: 0 });
       }
       const sheet = pages[page];
@@ -31,7 +33,7 @@ function makeAtlas(doc, gpu) {
       sheet.bottom = Math.max(sheet.bottom, y + h);
       return { page, x: x + BORDER, y: y + BORDER };
     }
-    throw new RangeError("WebGPU 图集已满，请释放不再使用的图块或降低栅格倍率");
+    throw new RangeError("画布图集已满，请释放不再使用的图块或降低栅格倍率");
   }
   /** 只读取 CPU 离屏缓存的新增行。分块限制桥接时单次 WASM 暂存空间，避免按整页增长。 */
   function upload(ctx, page, level, top, bottom) {
@@ -67,6 +69,7 @@ function makeAtlas(doc, gpu) {
     },
     /** 须在同帧 draw 前调用，避免图元抢先引用未上传的纹理。 */
     flush() {
+      if (renderer === "canvas2d") return;
       pages.forEach((sheet, i) => {
         if (!sheet.bottom) return;
         // 仅更新与新图块相交的行。每次缩小一半，避免大倍率缩放时直接丢掉细小字形。
@@ -99,14 +102,15 @@ function makeAtlas(doc, gpu) {
   };
 }
 
-/** 绑定已创建的 Rust 场景。键可用宿主对象，同一层按首次插入的顺序绘制。 */
-export function bindScene(canvas, gpu, signal) {
-  const atlas = makeAtlas(canvas.ownerDocument, gpu);
+/** 绑定已创建的 Rust 场景。仅 2D 后端传入已有的显示上下文，避免向 WebGPU 表面索取其他上下文。 */
+export function bindScene(canvas, gpu, signal, ctx) {
+  const renderer = ctx ? "canvas2d" : "webgpu";
+  const atlas = makeAtlas(canvas.ownerDocument, gpu, renderer);
   const slots = new Map();
   let next = 0, disposed = false;
   /** 更新层次时删除旧位置，避免拖动结束后留下重复图元。 */
   function slot(key, layer) {
-    if (disposed) throw new Error("WebGPU 场景已销毁");
+    if (disposed) throw new Error("画布场景已销毁");
     if (!Number.isInteger(layer) || Math.abs(layer) > 2147483647) throw new RangeError("无效的图层");
     const old = slots.get(key);
     if (old?.layer === layer) return old.id;
@@ -125,11 +129,11 @@ export function bindScene(canvas, gpu, signal) {
     gpu.free();
   }
   signal?.addEventListener("abort", destroy, { once: true });
-  canvas.dataset.renderer = "webgpu";
+  canvas.dataset.renderer = renderer;
   return {
     ...bindTopology(gpu, slots),
-    canvas, renderer: "webgpu", destroy,
-    /** 浏览器只负责离屏栅格化字体，屏幕合成和相机投影与图片共用 WebGPU 通道。 */
+    canvas, renderer, destroy,
+    /** 浏览器负责离屏栅格化字体，屏幕合成和相机投影与图片共用图集。 */
     drawText(key, layer, text, { font, color, width, height, density = 2, ...placement }) {
       const tile = atlas.texture(JSON.stringify(["sdk-text", font, color, text, width, height, density]), width, height, ctx => {
         ctx.font = font;
@@ -142,7 +146,7 @@ export function bindScene(canvas, gpu, signal) {
     /** 交换链图像仅在当前任务内有效。同步拷出独立副本后才允许异步编码或还原相机。 */
     exportImage(view) {
       gpu.invalidate_frame();
-      if (!this.draw(view)) throw new Error("暂时无法导出 WebGPU 画布");
+      if (!this.draw(view)) throw new Error("暂时无法导出画布");
       const copy = canvas.ownerDocument.createElement("canvas");
       copy.width = canvas.width;
       copy.height = canvas.height;
@@ -183,13 +187,15 @@ export function bindScene(canvas, gpu, signal) {
     },
     /** 使用视口 CSS 尺寸和像素比提交画面。暂时拿不到表面时返回 null，宿主可在下一帧重试。 */
     draw({ width, height, x, y, zoom, dpr = 1 }) {
-      if (disposed) throw new Error("WebGPU 场景已销毁");
+      if (disposed) throw new Error("画布场景已销毁");
       const w = Math.round(width * dpr), h = Math.round(height * dpr);
       if (![w, h, zoom, dpr].every(n => Number.isFinite(n) && n > 0) || Math.max(w, h) > 8192) {
-        throw new RangeError("无效的 WebGPU 画布尺寸或倍率");
+        throw new RangeError("无效的画布尺寸或倍率");
       }
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
+      // 修改画布宽高会重置采样质量。缩小图集时启用浏览器的多级采样，避免细字和端口断笔。
+      if (ctx?.imageSmoothingQuality === "low") ctx.imageSmoothingQuality = "medium";
       atlas.flush();
       const geometryBytes = gpu.draw(w, h, new Float32Array([x, y, zoom, dpr]));
       return geometryBytes < 0 ? null : { geometryBytes, instances: gpu.instances() };
