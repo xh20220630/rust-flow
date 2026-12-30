@@ -290,13 +290,13 @@ JS 代码
 
 ## 自定义拓扑画布
 
-`rust-canvas-engine@0.2.0-dlab.13` 提供 `createScene({ ownerDocument, signal, renderer })`，供使用自定义设备、路径、选区和手势的编辑器调用。宿主负责把 `scene.canvas` 插入对应文档。每张画布有独立的图集和实例，WASM 编译结果共享。
+`rust-canvas-engine@0.2.0-dlab.20` 提供 `createScene({ ownerDocument, signal, renderer })`，供使用自定义设备、路径、选区和手势的编辑器调用。宿主负责把 `scene.canvas` 插入对应文档。每张画布有独立的图集和实例，WASM 编译结果共享。
 
 1. 默认使用 `auto`。非安全上下文或无 WebGPU 时直接选择 WebGL2。WebGPU 初始化失败时用新画布创建 WebGL2 上下文。两种 GPU 后端都不可用时向宿主报告初始化失败。自定义场景没有屏幕 Canvas 2D 后端。可用 `scene.renderer` 或画布的 `data-renderer` 查看实际后端。初始化完成后后端固定。取消、WASM 加载失败或指定后端不可用会拒绝 Promise。
 2. 用 `texture(key, width, height, paint, density)` 在离屏图集写入图片或字形。尺寸使用 CSS 像素，默认采样倍率为 2。相同键只绘制一次，内容和字体变化时要更换键。传入可安全绘制和导出的同源或已授权跨域图片。
 3. 调用 `sprite` 放置图块，调用 `path` 绘制线段或三次曲线，宽度和虚线间距按世界坐标设置。图元按层号和首次插入顺序绘制。同一个键会更新原实例，`remove` 只删除实例。
 4. 在帧回调中提交 `draw({width, height, x, y, zoom, dpr})`。画布左上角为屏幕原点，世界坐标乘以 zoom 再加上 x、y。暂时不可用时返回 null，宿主可下一帧重试。返回值中的 instances 是本次提交的实例数，局部更新时只统计重绘区域。
-5. 两个后端共用 Rust 维护的拓扑索引、相机、wgpu 图集和着色器，只上传新增图集行。画布不超过一千万物理像素时保留缓存纹理，相机不变且变更范围不超过半屏时只重画受影响区域。WebGPU 直接将缓存复制到表面。WebGL2 使用实例顶点属性，将缓存作为纹理绘制到表面。两者均无需将画面读回主线程。
+5. 两个后端共用 Rust 维护的拓扑索引、相机、wgpu 图集和着色器，只上传新增图集行。画布不超过一千万物理像素时保留缓存纹理，相机不变且变更范围不超过半屏时只重画受影响区域。WebGPU 直接将缓存复制到表面。WebGL2 通过整数纹理批量读取实例，将缓存绘制到表面。两者均无需将画面读回主线程。
 6. 图集最多六页，每页 2048 × 2048。移除实例不会立刻回收共享图块。内容批量变化时使用 `clear()`，之后重新提交图块和实例。容量不足会抛出 RangeError。离开页面调用 `destroy()` 或取消挂载信号。两者均可重复执行。
 
 ```js
@@ -337,3 +337,13 @@ async function mountLabel(host, signal) {
 - `beginDrag` 和 `dragTo` 返回未施加业务限制的候选位置，宿主叠加吸附、访问权限和区域约束后通过 `previewNodes` 交回。结束时传入第三个参数 true。相机使用 `panBy` 和 `zoomAt`。
 - `drawText` 在图集中缓存文字，`rectangles` 批量绘制纯色缩略图。`exportImage` 提交指定相机并同步复制当前画布。导出屏外区域时宿主先提交相应实例，导出完成后恢复原窗口。`clear` 仅清理图元及纹理，替换拓扑使用 `setGraph`，卸载时调用 `destroy`。
 - `rectangles` 使用稳定的分块键和行顺序时，等长更新只将变更行的新旧矩形计入重绘范围。相机不变时会对相交块继续按行裁剪。在 WebGPU 模式下，支持顶点存储缓冲区的设备按原画家顺序批量读取图元，单个绑定最多容纳 262,144 个图元，超出时自动分段。其他设备沿用实例管线。
+
+### 自由绘画与擦除
+
+- 对象橡皮用 `eraseInkObjects(xy, zoom)` 逐帧提交轨迹。按下时传一个坐标对，移动时携带上一帧末点。Rust 每隔最多 6 个屏幕像素查询最上层笔迹，返回世界坐标和键。空白处的键为 null，宿主可与其他类型的图形按层级合并，松开后统一删除。
+- 通过 `scene.setInk(key, layer, xy, style)` 新增或替换一笔。坐标是扁平的局部点列，建议复用 `Float64Array`。宽高与原始 viewWidth、viewHeight 分开，rotation 为绕中心顺时针旋转的角度。颜色使用归一化 RGBA。weight 和 dash 以 CSS 像素为单位。brush 可选 realistic、marker、handdrawn，seed 用于重复生成相同手绘外观。将预览设为 `interactive: false` 可避免预览本身被命中。
+- Rust 生成笔刷实例并索引可交互的笔迹。用 `hitInk(x,y,radius)` 取得最上层键，半径默认为 6 个世界坐标单位。`queryInk({left,top,right,bottom}, percent)` 返回达到覆盖百分比且与可见中心线相交的键，默认 20%。输入都是世界坐标，宿主负责处理点击、Shift 和菜单。
+- `eraseInk(xy, diameter, zoom)` 接收世界坐标点列、橡皮屏幕直径和当前倍率，返回按业务键分组的新增缺口。连续帧应带上前一帧末点。宿主合并缺口，按原始弧长百万分比将扁平的 `[起点,终点,...]` 回传到 `setInk` 的 cuts。可整笔调用 `remove(key)`，或在取消时重交原记录。查询本身不会删除原件。
+- 建组调用 `groupInk(keys, outline, schedule)`，outline 可传 RGBA 边界色。移动时只提交 `shiftInk(dx,dy)`，偏移相对于起点。Rust 对点选、框选和擦除使用相同的逆向偏移。完成或取消时调用 `groupInk([])`，只有确认后才更新持久坐标。
+- GPU 可复用一组图层连续且移动状态相同的密集笔迹纹理，预算为八百万物理像素。只在主画布挂载于世界坐标容器时传入 schedule 回调以请求下一帧。此时位于最底层且完整可见的选区可使用同一设备生成的透明快照，在主画布前插入临时合成层。笔迹变更、倍率或像素比变化、导出和结束拖动都会释放快照。其余情况用着色器按原层序平移。
+- 重建文字和图标图集可以调用 `clear({ keepInk: true })`。普通 `clear()` 移除所有图元。无论选择 WebGPU 还是 WebGL2 均使用同一套接口。

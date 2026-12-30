@@ -6,6 +6,8 @@ mod canvas;
 mod fallback;
 #[cfg(target_family = "wasm")]
 mod gpu;
+#[cfg_attr(test, allow(dead_code))]
+mod ink;
 #[cfg(target_family = "wasm")]
 mod scene;
 mod text_runs;

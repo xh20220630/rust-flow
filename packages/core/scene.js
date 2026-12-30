@@ -1,4 +1,6 @@
 import { bindTopology } from "./topology.js";
+import { bindInk } from "./ink.js";
+import { inkLayer } from "./ink-layer.js";
 
 // 与 Rust SpriteLayer 的页尺寸一致。每个图集矩形留一圈透明像素防止线性采样串色。
 const SIZE = 2048, PAGES = 6, BORDER = 4;
@@ -103,14 +105,19 @@ function makeAtlas(doc, gpu) {
 export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
   const atlas = makeAtlas(canvas.ownerDocument, gpu);
   const slots = new Map();
+  const inkKeys = new Map();
+  const motion = inkLayer(canvas, gpu);
   let next = 0, disposed = false;
   /** 更新层次时删除旧位置，避免拖动结束后留下重复图元。 */
-  function slot(key, layer) {
+  function slot(key, layer, ink = false) {
     if (disposed) throw new Error("画布场景已销毁");
     if (!Number.isInteger(layer) || Math.abs(layer) > 2147483647) throw new RangeError("无效的图层");
     const old = slots.get(key);
-    if (old?.layer === layer) return old.id;
-    if (old) gpu.remove(old.layer, old.id);
+    if (old?.layer === layer && inkKeys.has(old.id) === ink) return old.id;
+    if (old) {
+      gpu.remove(old.layer, old.id);
+      inkKeys.delete(old.id);
+    }
     const id = old?.id ?? ++next;
     slots.set(key, { id, layer });
     return id;
@@ -119,8 +126,10 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
   function destroy() {
     if (disposed) return;
     disposed = true;
+    motion.reset();
     signal?.removeEventListener("abort", destroy);
     slots.clear();
+    inkKeys.clear();
     atlas.clear();
     gpu.free();
   }
@@ -128,6 +137,7 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
   canvas.dataset.renderer = renderer;
   return {
     ...bindTopology(gpu, slots),
+    ...bindInk(gpu, slots, slot, inkKeys, motion),
     canvas, renderer, destroy,
     /** 浏览器负责离屏栅格化字体，屏幕合成和相机投影与图片共用图集。 */
     drawText(key, layer, text, { font, color, width, height, density = 2, ...placement }) {
@@ -141,6 +151,7 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
     },
     /** 交换链图像仅在当前任务内有效。同步拷出独立副本后才允许异步编码或还原相机。 */
     exportImage(view) {
+      motion.reset();
       gpu.invalidate_frame();
       if (!this.draw(view)) throw new Error("暂时无法导出画布");
       const copy = canvas.ownerDocument.createElement("canvas");
@@ -172,13 +183,20 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
     remove(key) {
       const item = slots.get(key);
       if (!item) return;
+      if (inkKeys.has(item.id)) motion.reset();
       gpu.remove(item.layer, item.id);
+      inkKeys.delete(item.id);
       slots.delete(key);
     },
-    /** 切换主题时同时丢弃相关实例和图集，避免新旧纹理交叉引用。 */
-    clear() {
-      for (const { id, layer } of slots.values()) gpu.remove(layer, id);
-      slots.clear();
+    /** 重建字形图集时可保留不依赖纹理的笔迹和正在进行的平移。默认清空所有图元。 */
+    clear({ keepInk = false } = {}) {
+      if (!keepInk) motion.reset();
+      for (const [key, { id, layer }] of slots) {
+        if (keepInk && inkKeys.has(id)) continue;
+        gpu.remove(layer, id);
+        slots.delete(key);
+        inkKeys.delete(id);
+      }
       atlas.clear();
     },
     /** 使用视口 CSS 尺寸和像素比提交画面。暂时拿不到表面时返回 null，宿主可在下一帧重试。 */
@@ -191,6 +209,8 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
       atlas.flush();
+      motion.camera({ width, height, x, y, zoom, dpr });
+      motion.attach();
       const geometryBytes = gpu.draw(w, h, new Float32Array([x, y, zoom, dpr]));
       return geometryBytes < 0 ? null : { geometryBytes, instances: gpu.instances() };
     },

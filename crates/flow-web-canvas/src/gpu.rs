@@ -38,7 +38,7 @@ pub(crate) async fn open_surface(
         })
         .await
         .map_err(|e| e.to_string())?;
-    // WebGL2 没有顶点存储缓冲，使用实例顶点属性。分辨率上限取自真实适配器，支持高分屏。
+    // WebGL2 没有顶点存储缓冲，场景改用整数纹理批量读取实例。保留适配器的高分屏尺寸上限。
     let required_limits = if backends == Backends::GL {
         Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
     } else {

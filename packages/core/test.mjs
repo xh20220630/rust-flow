@@ -140,3 +140,69 @@ test("场景的编号、图层映射和命中独立保存，不把非法的世�
   assert.throws(() => editor.setParts(17, [1, 0, 1, NaN, 3]), RangeError);
   assert.throws(() => editor.zoomAt({x: 0, y: 0, zoom: 0}, 10, 10, 1), RangeError);
 });
+
+test("笔迹槽位在重建字形图集时保留，命中、框选、扫擦和移动共享同一个键", async () => {
+  const { bindScene } = await import("./scene.js");
+  const key = {}, calls = [];
+  const device = {
+    ink_set: (layer, id, line, cuts, options) => calls.push([layer, id, ...line, ...cuts, options[14]]),
+    ink_hit: () => 1,
+    ink_query: () => new Uint32Array([1]),
+    ink_erase: () => new Uint32Array([1, 30, 90, 1, 210, 300]),
+    ink_objects: () => new Float64Array([10, 4, 1, 15, 7, 0]),
+    ink_group: ids => calls.push([...ids]),
+    ink_shift: (x, y) => calls.push([x, y]),
+    remove: (layer, id) => calls.push([layer, id]),
+    free: () => {},
+  };
+  const scene = bindScene({ dataset: {} }, device);
+  scene.setInk(key, 8, [4, 4, 100, 4], { color: [1, 0, 0, 1], cuts: [100, 200], brush: "handdrawn" });
+  assert.deepEqual(calls[0], [8, 1, 4, 4, 100, 4, 100, 200, 2]);
+  scene.clear({ keepInk: true });
+  assert.equal(scene.hitInk(4, 4), key);
+  assert.deepEqual(scene.queryInk({left:0, top:0, right:80, bottom:10}), [key]);
+  assert.deepEqual(scene.eraseInk([10, 4], 14, 1).get(key), [[30, 90], [210, 300]]);
+  assert.deepEqual(scene.eraseInkObjects([10, 4, 15, 7], 1), [{ x: 10, y: 4, key }, { x: 15, y: 7, key: null }]);
+  scene.groupInk([key]);
+  scene.shiftInk(45, -8);
+  scene.groupInk([]);
+  scene.clear();
+  assert.deepEqual(calls.slice(1), [[1], [45,-8], [], [8,1]]);
+  assert.equal(scene.hitInk(4, 4), null);
+  scene.destroy();
+});
+
+test("选区完整快照在原点对齐后仍可平移，倍率变化时恢复正常 GPU 投影", async () => {
+  const { inkLayer } = await import("./ink-layer.js");
+  const passes = [], calls = [];
+  const node = {
+    style: {}, setAttribute() {}, remove: () => calls.push("remove"),
+    getContext: () => ({ transferFromImageBitmap: () => calls.push("transfer") }),
+  };
+  const canvas = { ownerDocument: { createElement: () => node }, parentElement: {}, before: () => calls.push("attach") };
+  const layer = inkLayer(canvas, { ink_pass: pass => Boolean(passes.push(pass)), draw: () => 0 });
+  // 模拟浏览器的异步位图交接，结束后恢复进程全局环境。
+  const globals = { createImageBitmap: globalThis.createImageBitmap, getComputedStyle: globalThis.getComputedStyle };
+  try {
+    globalThis.createImageBitmap = async () => ({ close() {} });
+    globalThis.getComputedStyle = () => ({ zIndex: "3" });
+    const camera = { width: 200, height: 150, x: 0.1, y: 0, dpr: 2, zoom: 1 };
+    layer.camera(camera);
+    layer.start(() => calls.push("schedule"));
+    layer.shift(10, 5);
+    await Promise.resolve();
+    layer.camera({ ...camera, x: 0 });
+    layer.attach();
+    assert.deepEqual(passes, [1, 0, 2]);
+    assert.deepEqual(calls, ["transfer", "schedule", "attach"]);
+    assert.equal(node.style.transform, "translate(10px,5px)");
+    layer.camera({ ...camera, zoom: 2 });
+    assert.equal(calls.at(-1), "remove");
+    assert.deepEqual(passes, [1, 0, 2, 0]);
+  } finally {
+    for (const [name, old] of Object.entries(globals)) {
+      if (old === undefined) delete globalThis[name];
+      else globalThis[name] = old;
+    }
+  }
+});

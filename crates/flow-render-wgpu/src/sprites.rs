@@ -1,5 +1,5 @@
 //! 复用白板的逐元素栅格缓存。实例顺序就是画家顺序，不能按图集页重排半透明图形。
-use crate::{Camera, FrameStats, buffer};
+use crate::{FrameStats, buffer};
 use wgpu::*;
 
 pub const PAGE_SIZE: u32 = 2048;
@@ -21,8 +21,13 @@ pub struct SpriteLayer {
     instances: Buffer,
     /// 非空时按连续顶点批量绘制，省去软件适配器逐实例调度数万个小矩形的开销。
     batches: Vec<BindGroup>,
+    /// WebGL2 无顶点存储缓冲。用整数纹理读取相同的紧凑数据，避免每六个顶点切换一个实例。
+    vertex_pages: Option<Vec<(Texture, BindGroup)>>,
     previous: Vec<f32>,
-    last_camera: Option<Camera>,
+    // 两个后端均用同一个 32 字节的 uniform。选区平移不会重写每一段笔迹。
+    last_camera: Option<[f32; 8]>,
+    ink_offset: [f32; 2],
+    ink_tile: TextureView,
 }
 
 /// 自定义画布对同一张纹理增量更新，再一次性提交给浏览器表面。
@@ -51,6 +56,24 @@ fn changed(old: &[f32], new: &[f32]) -> std::ops::Range<usize> {
 }
 
 impl SpriteLayer {
+    /// 移动中的笔迹只读取本次手势的绝对偏移，其他图元始终使用自身的世界坐标。
+    pub fn set_ink_offset(&mut self, delta: [f32; 2]) {
+        self.ink_offset = delta;
+    }
+
+    /// 笔迹缓存由当前 GPU 在另一张透明纹理上绘制，不占用文字图集，也不读回 CPU。
+    pub fn set_ink_tile(&mut self, device: &Device, tile: TextureView) {
+        self.ink_tile = tile;
+        self.bindings = Self::bind(
+            device,
+            &self.pipeline,
+            &self.atlas,
+            &self.camera,
+            &self.sampler,
+            &self.ink_tile,
+        );
+    }
+
     /// 缓冲扩容时重新建立视图。每段起点按设备要求对齐，末段只绑定实际分配的字节。
     fn instance_buffer(
         device: &Device,
@@ -124,6 +147,7 @@ impl SpriteLayer {
         atlas: &Texture,
         camera: &Buffer,
         sampler: &Sampler,
+        ink_tile: &TextureView,
     ) -> BindGroup {
         device.create_bind_group(&BindGroupDescriptor {
             label: Some("Flow whiteboard atlas"),
@@ -145,6 +169,10 @@ impl SpriteLayer {
                 BindGroupEntry {
                     binding: 2,
                     resource: BindingResource::Sampler(sampler),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::TextureView(ink_tile),
                 },
             ],
         })
@@ -187,7 +215,14 @@ impl SpriteLayer {
             }
             queue.submit([encoder.finish()]);
         }
-        self.bindings = Self::bind(device, &self.pipeline, &atlas, &self.camera, &self.sampler);
+        self.bindings = Self::bind(
+            device,
+            &self.pipeline,
+            &atlas,
+            &self.camera,
+            &self.sampler,
+            &self.ink_tile,
+        );
         self.atlas = atlas;
     }
 
@@ -206,6 +241,8 @@ impl SpriteLayer {
             && limits.max_storage_buffer_binding_size >= BATCH_BYTES
             && BATCH_BYTES
                 .is_multiple_of(u64::from(limits.min_storage_buffer_offset_alignment).max(1));
+        let texture_batch =
+            levels > 1 && !batch && limits.max_sampled_textures_per_shader_stage >= 3;
         let instance_layout = [Some(VertexBufferLayout {
             array_stride: (STRIDE * size_of::<f32>()) as u64,
             step_mode: VertexStepMode::Instance,
@@ -216,8 +253,18 @@ impl SpriteLayer {
             layout: None,
             vertex: VertexState {
                 module: &module,
-                entry_point: Some(if batch { "batch_vs" } else { "vs" }),
-                buffers: if batch { &[] } else { &instance_layout },
+                entry_point: Some(if batch {
+                    "batch_vs"
+                } else if texture_batch {
+                    "texture_vs"
+                } else {
+                    "vs"
+                }),
+                buffers: if batch || texture_batch {
+                    &[]
+                } else {
+                    &instance_layout
+                },
                 compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {
@@ -265,14 +312,32 @@ impl SpriteLayer {
             })
         });
         let atlas = Self::texture(device, height, layers, levels);
-        let camera = buffer(device, size_of::<Camera>() as u64, BufferUsages::UNIFORM);
+        let camera = buffer(device, size_of::<[f32; 8]>() as u64, BufferUsages::UNIFORM);
         let sampler = device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             mipmap_filter: MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let bindings = Self::bind(device, &pipeline, &atlas, &camera, &sampler);
+        // 无笔迹时只绑定单像素占位纹理，保持两个后端着色器布局一致。
+        let ink_tile = device
+            .create_texture(&TextureDescriptor {
+                label: Some("Flow empty ink"),
+                size: Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&Default::default());
+        let bindings = Self::bind(device, &pipeline, &atlas, &camera, &sampler, &ink_tile);
         let (instances, batches) = Self::instance_buffer(device, &pipeline, 4096, batch);
         Self {
             atlas,
@@ -284,8 +349,11 @@ impl SpriteLayer {
             bindings,
             instances,
             batches,
+            vertex_pages: texture_batch.then(Vec::new),
             previous: Vec::new(),
             last_camera: None,
+            ink_offset: [0.; 2],
+            ink_tile,
         }
     }
 
@@ -320,20 +388,104 @@ impl SpriteLayer {
         retained: Option<RetainedFrame<'_>>,
     ) -> FrameStats {
         let mut stats = FrameStats::default();
-        let camera = Camera {
-            pan: frame.pan,
-            size: frame.size,
-            zoom: frame.zoom,
-            scale: frame.scale,
-            selected: 0,
-            segments: 0,
-        };
+        let camera = [
+            frame.pan[0],
+            frame.pan[1],
+            frame.size[0],
+            frame.size[1],
+            frame.zoom,
+            frame.scale,
+            self.ink_offset[0],
+            self.ink_offset[1],
+        ];
         if self.last_camera != Some(camera) {
             queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
             self.last_camera = Some(camera);
-            stats.camera_bytes = size_of::<Camera>();
+            stats.camera_bytes = size_of_val(&camera);
         }
-        if sync {
+        if sync && let Some(pages) = &mut self.vertex_pages {
+            let data = frame.data;
+            let range = changed(&self.previous, data);
+            self.previous.resize(data.len(), 0.);
+            self.previous[range.clone()].copy_from_slice(&data[range.clone()]);
+            // 每次只写覆盖变化区间的纹理行，最后一行补齐后再恢复原始浮点数长度。
+            const ROW: usize = 2048 * 2;
+            const PAGE: usize = BATCH_ROWS * STRIDE;
+            let n = data.len();
+            self.previous.resize(n.next_multiple_of(ROW), 0.);
+            for (i, start) in (0..n).step_by(PAGE).enumerate() {
+                let height = (n - start).min(PAGE).div_ceil(ROW);
+                let grow = pages
+                    .get(i)
+                    .is_none_or(|(tex, _)| (tex.height() as usize) < height);
+                if grow {
+                    let texture = device.create_texture(&TextureDescriptor {
+                        label: Some("Flow GL vertices"),
+                        size: Extent3d {
+                            width: 2048,
+                            height: height.next_power_of_two().min(PAGE / ROW) as u32,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format: TextureFormat::Rg32Uint,
+                        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    });
+                    let group = device.create_bind_group(&BindGroupDescriptor {
+                        label: Some("Flow GL vertex page"),
+                        layout: &self.pipeline.get_bind_group_layout(1),
+                        entries: &[BindGroupEntry {
+                            binding: 1,
+                            resource: BindingResource::TextureView(
+                                &texture.create_view(&Default::default()),
+                            ),
+                        }],
+                    });
+                    if i == pages.len() {
+                        pages.push((texture, group));
+                    } else {
+                        pages[i] = (texture, group);
+                    }
+                }
+                if !grow && (range.is_empty() || range.start >= start + PAGE || range.end <= start)
+                {
+                    continue;
+                }
+                let top = if grow {
+                    0
+                } else {
+                    range.start.saturating_sub(start) / ROW
+                };
+                let bottom = if grow {
+                    height
+                } else {
+                    (range.end - start).div_ceil(ROW).min(height)
+                };
+                let bytes =
+                    bytemuck::cast_slice(&self.previous[start + top * ROW..start + bottom * ROW]);
+                let mut dst = pages[i].0.as_image_copy();
+                dst.origin.y = top as u32;
+                queue.write_texture(
+                    dst,
+                    bytes,
+                    TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some((ROW * 4) as u32),
+                        rows_per_image: None,
+                    },
+                    Extent3d {
+                        width: 2048,
+                        height: (bottom - top) as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                stats.geometry_bytes += bytes.len();
+            }
+            self.previous.truncate(n);
+        } else if sync {
             let data = frame.data;
             let bytes = size_of_val(data) as u64;
             if bytes > self.instances.size() {
@@ -398,7 +550,13 @@ impl SpriteLayer {
             if count != 0 {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &self.bindings, &[]);
-                if self.batches.is_empty() {
+                if let Some(pages) = &self.vertex_pages {
+                    for ((_, page), start) in pages.iter().zip((0..count).step_by(BATCH_ROWS)) {
+                        pass.set_bind_group(1, page, &[]);
+                        pass.draw(0..(6 * BATCH_ROWS.min(count - start) as u32), 0..1);
+                        stats.draw_calls += 1;
+                    }
+                } else if self.batches.is_empty() {
                     pass.set_vertex_buffer(0, self.instances.slice(..));
                     pass.draw(0..6, 0..count as u32);
                     stats.draw_calls += 1;

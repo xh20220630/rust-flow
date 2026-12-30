@@ -84,6 +84,14 @@ export function createFlow(options: FlowOptions & { container: HTMLElement }): P
 
 /** 已上传的纹理句柄，仅在当前场景及当前图集生命周期内有效。 */
 export interface GpuTile { readonly width: number; readonly height: number; readonly page: number }
+/** 点列使用局部坐标，画笔宽度和虚线以屏幕像素计，旋转角度以中心为原点。 */
+export interface InkStyle {
+  x?: number; y?: number; width?: number; height?: number; viewWidth?: number; viewHeight?: number;
+  rotation?: number; color: [number,number,number,number]; weight?: number; dash?: number[];
+  brush?: "realistic" | "marker" | "handdrawn"; seed?: number; interactive?: boolean;
+  /** [起点,终点,...]，按原笔迹弧长的百万分比保存。 */
+  cuts?: ArrayLike<number>;
+}
 /** 宿主按稳定键增量更新图元，层级从小到大，同层按插入顺序绘制。 */
 export interface CanvasScene {
   readonly canvas: HTMLCanvasElement;
@@ -128,7 +136,21 @@ export interface CanvasScene {
   /** 由宿主按帧调用。表面暂时不可用时返回 null。 */
   draw(view: Viewport & { width: number; height: number; dpr?: number }): { geometryBytes: number; instances: number } | null;
   remove(key: unknown): void;
-  clear(): void;
+  /** 只在内容或位置改变时提交一笔。xy 是扁平的 [x,y,...]。 */
+  setInk(key: unknown, layer: number, xy: ArrayLike<number>, style: InkStyle): void;
+  /** 返回最上层命中的键，半径使用世界单位。 */
+  hitInk(x: number, y: number, radius?: number): unknown | null;
+  /** 返回覆盖率达到指定百分比且可见中心线相交的笔迹。 */
+  queryInk(rect: {left:number; top:number; right:number; bottom:number}, percent?: number): unknown[];
+  /** 沿世界坐标轨迹扫擦，返回增量缺口，不修改已提交数据。 */
+  eraseInk(xy: ArrayLike<number>, diameter: number, zoom: number): Map<unknown, [number,number][]>;
+  /** 对象橡皮按屏幕间距采样，返回世界坐标与最上层笔迹，空白位置的 key 为 null。 */
+  eraseInkObjects(xy: ArrayLike<number>, zoom: number): Array<{ x: number; y: number; key: unknown | null }>;
+  /** 空集合结束临时移动。可传 RGBA 边界和请求下一帧的回调。画布处于世界坐标层时传回调可复用 GPU 选区快照。 */
+  groupInk(keys: Iterable<unknown>, outline?: number[], schedule?: () => void): void;
+  /** 设置当前选区相对于起点的世界坐标偏移。 */
+  shiftInk(x: number, y: number): void;
+  clear(options?: {keepInk?: boolean}): void;
   destroy(): void;
 }
 /** 自定义场景默认自动选择后端。宿主将返回的 canvas 挂入所属文档并负责帧调度。 */

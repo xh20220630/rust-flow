@@ -16,7 +16,7 @@ impl Rect {
         let [x, y, r, s] = other.0;
         Self([a.min(x), b.min(y), c.max(r), d.max(s)])
     }
-    fn expand(self, p: f32) -> Self {
+    pub(crate) fn expand(self, p: f32) -> Self {
         let [a, b, c, d] = self.0;
         Self([a - p, b - p, c + p, d + p])
     }
@@ -43,13 +43,13 @@ impl Rect {
 
 /// 按可见窗口和脏区访问，删除时回收空桶，避免连续拖动留下历史坐标。
 #[derive(Default)]
-struct Index {
+pub(crate) struct Index {
     boxes: HashMap<Id, Rect>,
     cells: HashMap<(i32, i32), Vec<Id>>,
     large: HashSet<Id>,
 }
 impl Index {
-    fn set(&mut self, id: Id, rect: Rect) {
+    pub(crate) fn set(&mut self, id: Id, rect: Rect) {
         if self.boxes.get(&id) == Some(&rect) {
             return;
         }
@@ -63,7 +63,7 @@ impl Index {
             self.large.insert(id);
         }
     }
-    fn remove(&mut self, id: Id) {
+    pub(crate) fn remove(&mut self, id: Id) {
         let Some(rect) = self.boxes.remove(&id) else {
             return;
         };
@@ -80,7 +80,7 @@ impl Index {
             self.large.remove(&id);
         }
     }
-    fn query(&self, rect: Rect, ratio: f32) -> Vec<Id> {
+    pub(crate) fn query(&self, rect: Rect, ratio: f32) -> Vec<Id> {
         let mut hits = Vec::new();
         let visible = |id: &&Id| self.boxes[*id].overlaps(rect, ratio);
         if let Some(cells) = rect.cells() {

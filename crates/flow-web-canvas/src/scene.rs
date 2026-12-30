@@ -7,6 +7,8 @@ use flow_design::{
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
+mod ink;
+mod ink_tiles;
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -119,6 +121,11 @@ pub struct GpuScene {
     queue: Queue,
     layer: SpriteLayer,
     graph: crate::topology::Topology,
+    ink: crate::ink::Ink,
+    ink_tile: Option<ink_tiles::Tile>,
+    // 0 正常合成，1 仅选区，2 仅其余图层。分离只用于能完整投影的连续底层笔迹。
+    ink_pass: u8,
+    ink_outline: Option<[f32; 4]>,
     items: BTreeMap<(i32, u32), Item>,
     instance_data: Vec<f32>,
     coverage: Option<Bounds>,
@@ -138,6 +145,13 @@ impl GpuScene {
             item.invalidate(old, &mut self.damage);
         } else {
             Bounds::merge(&mut self.damage, item.bounds);
+        }
+        if self
+            .ink_tile
+            .as_ref()
+            .is_some_and(|tile| tile.contains(key))
+        {
+            self.ink_tile = None;
         }
         self.items.insert(key, item);
     }
@@ -234,6 +248,10 @@ impl GpuScene {
             queue,
             layer,
             graph: Default::default(),
+            ink: Default::default(),
+            ink_tile: None,
+            ink_pass: 0,
+            ink_outline: None,
             items: BTreeMap::new(),
             instance_data: Vec::new(),
             coverage: None,
@@ -454,6 +472,14 @@ impl GpuScene {
     /// 删除单个图元。撤回临时连线或重复删除时无需重建其余场景。
     pub fn remove(&mut self, layer: i32, id: u32) {
         if let Some(old) = self.items.remove(&(layer, id)) {
+            if self
+                .ink_tile
+                .as_ref()
+                .is_some_and(|tile| tile.contains((layer, id)))
+            {
+                self.ink_tile = None;
+            }
+            self.ink.remove(id);
             Bounds::merge(&mut self.damage, old.bounds);
         }
     }
@@ -505,17 +531,60 @@ impl GpuScene {
         };
         // 大幅放大时重新裁剪，避免一直携带全景中的屏外节点。滚轮微调使用预取区。
         let camera = [x, y, zoom, scale];
-        let patch = self.patch(camera);
+        if self
+            .ink_tile
+            .as_ref()
+            .is_some_and(|tile| !tile.matches(zoom, scale))
+        {
+            self.ink_tile = None;
+            self.coverage = None;
+        }
+        // 移动中的笔迹可以越过原始包围盒。相机或选区位移改变时复用实例缓冲，按新位置合成整帧。
+        let patch = if self.ink.moving.is_empty() {
+            self.patch(camera)
+        } else {
+            None
+        };
         let rebuild = self.damage.is_some()
             || self.coverage.is_none_or(|old| {
                 !old.contains(area) || old.right - old.left > 3. * (area.right - area.left)
             });
+        let mut tile_bytes = 0;
         if rebuild {
             // 局部更新仍按完整图层次序绘制相交图元，不会擦除相邻设备或重叠的线。
             let coverage = patch.map_or_else(|| area.expand(192. / zoom), |(_, _, bounds)| bounds);
+            if patch.is_none() {
+                tile_bytes = self.prepare_ink_tile(zoom, scale, coverage);
+            }
             self.instance_data.clear();
-            for item in self.items.values() {
-                item.append_visible(coverage, patch.is_some(), &mut self.instance_data);
+            for (&key @ (_, id), item) in &self.items {
+                if self.ink_pass != 0 && (self.ink_pass == 1) != self.ink.moving.contains(&id) {
+                    continue;
+                }
+                if let Some(tile) = self.ink_tile.as_ref().filter(|t| t.contains(key)) {
+                    let moving = self.ink.moving.contains(&id);
+                    if moving {
+                        ink::append_outline(
+                            &self.ink.strokes[&id],
+                            self.ink_outline,
+                            &mut self.instance_data,
+                        );
+                    }
+                    if key == tile.last {
+                        tile.append(moving, &mut self.instance_data);
+                    }
+                    continue;
+                }
+                if self.ink.moving.contains(&id) {
+                    ink::append_preview(
+                        &self.ink.strokes[&id],
+                        item,
+                        self.ink_outline,
+                        &mut self.instance_data,
+                    );
+                } else {
+                    item.append_visible(coverage, patch.is_some(), &mut self.instance_data);
+                }
             }
             // 小块实例不能作为后续相机移动时的全景缓冲。
             self.coverage = patch.is_none().then_some(coverage);
@@ -553,7 +622,7 @@ impl GpuScene {
         };
         self.cached_view = Some(camera);
         self.queue.present(frame);
-        Ok(stats.geometry_bytes as i32)
+        Ok((tile_bytes + stats.geometry_bytes) as i32)
     }
 
     /// 最近一次提交的实例数，包含预取区域内的图片、文字与线段。
