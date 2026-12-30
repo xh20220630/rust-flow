@@ -290,7 +290,7 @@ JS 代码
 
 ## 自定义拓扑画布
 
-`rust-canvas-engine@0.2.0-dlab.23` 提供 `createScene({ ownerDocument, signal, renderer })`，供使用自定义设备、路径、选区和手势的编辑器调用。宿主负责把 `scene.canvas` 插入对应文档。每张画布有独立的图集和实例，WASM 编译结果共享。
+`rust-canvas-engine@0.2.0-dlab.24` 提供 `createScene({ ownerDocument, signal, renderer })`，供使用自定义设备、路径、选区和手势的编辑器调用。宿主负责把 `scene.canvas` 插入对应文档。每张画布有独立的图集和实例，WASM 编译结果共享。
 
 1. 默认使用 `auto`。非安全上下文或无 WebGPU 时直接选择 WebGL2。WebGPU 初始化失败时用新画布创建 WebGL2 上下文。两种 GPU 后端都不可用时向宿主报告初始化失败。自定义场景没有屏幕 Canvas 2D 后端。可用 `scene.renderer` 或画布的 `data-renderer` 查看实际后端。初始化完成后后端固定。取消、WASM 加载失败或指定后端不可用会拒绝 Promise。
 2. 用 `texture(key, width, height, paint, density)` 在离屏图集写入图片或字形。尺寸使用 CSS 像素，默认采样倍率为 2。相同键只绘制一次，内容和字体变化时要更换键。传入可安全绘制和导出的同源或已授权跨域图片。
@@ -342,7 +342,7 @@ async function mountLabel(host, signal) {
 
 与 [白板示例](../examples/whiteboard/renderer.js) 一样，静态画面和正在编辑的内容分开合成。自定义场景用同一套 Rust 笔刷及 wgpu 管线绘制两层，不需要接入 Excalidraw 的绘图组件。
 
-连续平移和滚轮缩放可给 `draw` 传入 `interacting: true`，直接向 GPU 表面投影。密集笔迹纹理在原倍率的一半至两倍内临时复用，像素比变化时重建。停止后用相同视口再次调用 `draw`，省略 interacting，恢复精确笔宽和局部更新缓存。`exportImage` 始终按实际倍率绘制。
+连续平移和滚轮缩放可给 `draw` 传入 `interacting: true`，直接向 GPU 表面投影。同一手势内复用已有的密集笔迹纹理，大幅缩放时预览笔宽会暂随倍率变化。像素比或图元发生变化时仍按需重建。停止后用相同视口再次调用 `draw`，省略 interacting，恢复精确笔宽和局部更新缓存。`exportImage` 始终按实际倍率绘制。
 
 - 在世界坐标容器中挂载 `scene.canvas` 并调用 `draw` 后，选择画笔时可提前调用 `prepareInk()`。同一编辑器只分配一个透明的交互表面，使用主场景选定的后端。预热未完成或无法创建该表面时，SDK 仍可将预览放进主场景。
 - 按下时调用 `appendInk([x, y], style, requestDraw)`。style 包含颜色、笔宽、线型、笔刷和种子，requestDraw 是请求主画布下一帧的回调。移动时每帧只调用 `appendInk(newXY)`，不要重复上传上一帧的点。坐标按世界单位传入。写实画笔直接追加线段，马克笔和手绘笔只在影响收笔的弧长窗口内重新采样。

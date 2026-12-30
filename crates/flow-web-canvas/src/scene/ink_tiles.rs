@@ -21,10 +21,10 @@ impl Tile {
     pub fn contains(&self, key: Key) -> bool {
         self.first <= key && key <= self.last
     }
-    /// 交互中在两倍范围内沿用位图。静态画面和导出必须严格匹配倍率，恢复笔宽、虚线与抗锯齿。
+    /// 同一缩放手势只投影已有纹理。按倍率设阈值会在快速滚轮跨界时重新提交整组线段。
+    /// 像素比变化仍立即失效，静态画面和导出严格匹配倍率，恢复笔宽、虚线与抗锯齿。
     pub fn matches(&self, zoom: f32, scale: f32, interacting: bool) -> bool {
-        self.scale == scale
-            && (self.zoom == zoom || (interacting && (0.5..=2.).contains(&(zoom / self.zoom))))
+        self.scale == scale && (interacting || self.zoom == zoom)
     }
     /// 在同一层次用一个矩形替代密集线段，当前选区的位移由 shader 读取。
     pub fn append(&self, moving: bool, out: &mut Vec<f32>) {
@@ -151,4 +151,28 @@ impl GpuScene {
         self.ink_tile = Some(tile);
         stats.geometry_bytes
     }
+}
+
+/// 大幅滚轮缩放期间不跨倍率重建，停止后必须恢复准确的屏幕笔宽。
+#[test]
+fn interactive_zoom_keeps_the_original_texture_until_settled() {
+    let tile = Tile {
+        first: (0, 1),
+        last: (0, 1),
+        bounds: Bounds {
+            left: 0.,
+            top: 0.,
+            right: 256.,
+            bottom: 128.,
+        },
+        count: MIN_SEGMENTS,
+        zoom: 1.,
+        scale: 2.,
+    };
+    for zoom in [0.2, 0.49, 2.1, 4.] {
+        assert!(tile.matches(zoom, 2., true));
+        assert!(!tile.matches(zoom, 2., false));
+        assert!(!tile.matches(zoom, 1., true));
+    }
+    assert!(tile.matches(1., 2., false));
 }
