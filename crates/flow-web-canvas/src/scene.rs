@@ -122,8 +122,10 @@ pub struct GpuScene {
     layer: SpriteLayer,
     graph: crate::topology::Topology,
     ink: crate::ink::Ink,
+    // 仅独立的交互表面创建预览。复用相同的 wgpu 管线，不访问主表面的图元或缓存。
+    preview: Option<crate::ink::Preview>,
     ink_tile: Option<ink_tiles::Tile>,
-    // 0 正常合成，1 仅选区，2 仅其余图层。分离只用于能完整投影的连续底层笔迹。
+    // 0 正常合成，1 仅选区，2 仅其余图层。只分离能完整投影的连续顶层或底层笔迹。
     ink_pass: u8,
     ink_outline: Option<[f32; 4]>,
     items: BTreeMap<(i32, u32), Item>,
@@ -249,6 +251,7 @@ impl GpuScene {
             layer,
             graph: Default::default(),
             ink: Default::default(),
+            preview: None,
             ink_tile: None,
             ink_pass: 0,
             ink_outline: None,
@@ -486,7 +489,13 @@ impl GpuScene {
 
     /// 物理像素尺寸和 CSS 相机分开传入。缓冲区内的相机移动只写 uniform。
     /// 返回本帧上传的几何字节数。负值表示表面暂不可用，调用方可在下一帧重试。
-    pub fn draw(&mut self, width: u32, height: u32, view: &[f32]) -> Result<i32, JsValue> {
+    pub fn draw(
+        &mut self,
+        width: u32,
+        height: u32,
+        view: &[f32],
+        interacting: bool,
+    ) -> Result<i32, JsValue> {
         let &[x, y, zoom, scale] = view else {
             return Err("相机参数缺失".into());
         };
@@ -534,13 +543,16 @@ impl GpuScene {
         if self
             .ink_tile
             .as_ref()
-            .is_some_and(|tile| !tile.matches(zoom, scale))
+            .is_some_and(|tile| !tile.matches(zoom, scale, interacting))
         {
             self.ink_tile = None;
             self.coverage = None;
         }
         // 移动中的笔迹可以越过原始包围盒。相机或选区位移改变时复用实例缓冲，按新位置合成整帧。
-        let patch = if self.ink.moving.is_empty() {
+        // 相机移动与选区截取只需要当前帧，直接呈现到表面，避免再复制一次整屏。
+        // 未写入 snapshot 的帧绝不能作为下一次局部更新的底图。
+        let direct = (interacting && !self.ink.strokes.is_empty()) || self.ink_pass == 1;
+        let patch = if !direct && self.ink.moving.is_empty() {
             self.patch(camera)
         } else {
             None
@@ -590,9 +602,8 @@ impl GpuScene {
             self.coverage = patch.is_none().then_some(coverage);
             self.damage = None;
         }
-        let target = self
-            .snapshot
-            .as_ref()
+        let retained = self.snapshot.as_ref().filter(|_| !direct);
+        let target = retained
             .unwrap_or(&frame.texture)
             .create_view(&Default::default());
         let args = SpriteFrame {
@@ -603,7 +614,7 @@ impl GpuScene {
             scale,
             data: &self.instance_data,
         };
-        let stats = if let Some(cache) = &self.snapshot {
+        let stats = if let Some(cache) = retained {
             self.layer.render_retained(
                 &self.device,
                 &self.queue,
@@ -620,7 +631,7 @@ impl GpuScene {
         } else {
             self.layer.redraw(&self.device, &self.queue, args)
         };
-        self.cached_view = Some(camera);
+        self.cached_view = (!direct).then_some(camera);
         self.queue.present(frame);
         Ok((tile_bytes + stats.geometry_bytes) as i32)
     }

@@ -73,7 +73,12 @@ export async function createScene({ ownerDocument = globalThis.document, rendere
 function attachScene(canvas, gpu, signal, renderer) {
   try {
     signal?.throwIfAborted();
-    return bindScene(canvas, gpu, signal, renderer);
+    // 交互表面仅在第一次启用画笔时分配，沿用主场景已经选定的 GPU 后端。
+    return bindScene(canvas, gpu, signal, renderer, async (overlay, backend) => {
+      const { GpuScene } = await loadRuntime();
+      signal?.throwIfAborted();
+      return GpuScene.create(overlay, backend === "webgl2");
+    });
   } catch (error) {
     gpu.free();
     throw error;

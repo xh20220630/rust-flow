@@ -172,3 +172,64 @@ fn ink_resize_and_invalid_input() {
     ink.set(2, build(&xy, &[500000, 1000000, 0, 500000]).unwrap().0);
     assert!(ink.query(Rect([0., 0., 500., 500.]), 20.).is_empty());
 }
+
+/// 同一手势有的浏览器合并采样，有的逐点发送。分帧预览应当和整笔生成同样的可见实例。
+#[test]
+fn preview_does_not_rebuild_or_drift_across_batches() {
+    let xy: Vec<_> = (0..600)
+        .flat_map(|i| [i as f64, 50. + 32. * (i as f64 / 27.).sin()])
+        .collect();
+    for mode in [0., 1., 2.] {
+        for dash in [0., 8.] {
+            let style = [1., 0., 0., 1., 2., dash, dash / 2., mode, 42.];
+            let mut live = Preview::new(&style).unwrap();
+            let mut data = vec![];
+            live.append(&xy[..2], &mut data).unwrap();
+            assert_eq!(data.len(), 18);
+            for chunk in xy[2..].chunks(14) {
+                live.append(chunk, &mut data).unwrap();
+            }
+            let options = [
+                0.,
+                0.,
+                620.,
+                120.,
+                620.,
+                120.,
+                0.,
+                1.,
+                0.,
+                0.,
+                1.,
+                2.,
+                dash,
+                dash / 2.,
+                mode,
+                42.,
+                0.,
+            ];
+            let (_, full) = Stroke::build(1, &xy, &[], &options).unwrap();
+            // 手绘压力和复描均为同一颜色，冻结时会改变同色图元的先后。只有虚线依赖弧长相位。
+            let normalize = |raw: &[f32]| {
+                let mut rows = raw.as_chunks::<18>().0.to_vec();
+                if dash == 0. {
+                    for row in &mut rows {
+                        row[5] = 0.;
+                    }
+                }
+                let mut keys: Vec<_> = rows
+                    .into_iter()
+                    .map(|row| row.map(|v| (v * 100.).round() as i32))
+                    .collect();
+                keys.sort_unstable();
+                keys
+            };
+            let actual = normalize(&data);
+            let expected = normalize(&full);
+            assert_eq!(actual.len(), expected.len(), "mode={mode}, dash={dash}");
+            if let Some((a, b)) = actual.iter().zip(&expected).find(|(a, b)| a != b) {
+                panic!("mode={mode}, dash={dash}: {a:?} != {b:?}");
+            }
+        }
+    }
+}

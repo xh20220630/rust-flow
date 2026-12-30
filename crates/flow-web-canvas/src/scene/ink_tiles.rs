@@ -1,5 +1,5 @@
 //! 在当前设备上合成密集笔迹。每个缓存块只覆盖绘制列表中连续且同向移动的一组笔迹。
-//! 原始路径仍常驻 WASM，修改、擦除、切换倍率或只移动部分成员时重新拆分。
+//! 原始路径仍常驻 WASM。相机交互可临时投影现有纹理，稳定帧按实际像素密度重建。
 use super::{Bounds, GpuScene, STRIDE, SpriteFrame};
 use flow_design::wgpu::*;
 
@@ -21,8 +21,10 @@ impl Tile {
     pub fn contains(&self, key: Key) -> bool {
         self.first <= key && key <= self.last
     }
-    pub fn matches(&self, zoom: f32, scale: f32) -> bool {
-        self.zoom == zoom && self.scale == scale
+    /// 交互中在两倍范围内沿用位图。静态画面和导出必须严格匹配倍率，恢复笔宽、虚线与抗锯齿。
+    pub fn matches(&self, zoom: f32, scale: f32, interacting: bool) -> bool {
+        self.scale == scale
+            && (self.zoom == zoom || (interacting && (0.5..=2.).contains(&(zoom / self.zoom))))
     }
     /// 在同一层次用一个矩形替代密集线段，当前选区的位移由 shader 读取。
     pub fn append(&self, moving: bool, out: &mut Vec<f32>) {

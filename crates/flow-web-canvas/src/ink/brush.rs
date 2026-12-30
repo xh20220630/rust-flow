@@ -4,7 +4,7 @@ use super::Point;
 
 pub(super) struct Brush {
     mode: u8,
-    length: f64,
+    pub(super) length: f64,
     flat: bool,
     noise: Vec<[f64; 256]>,
 }

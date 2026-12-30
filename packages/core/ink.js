@@ -1,6 +1,13 @@
+const modes = new Map([["realistic", 0], ["marker", 1], ["handdrawn", 2]]);
+
+/** 实时交互表面和静态画布复用同一套笔刷参数和编码。 */
+export function inkStyle({ color, weight = 2, dash = [], brush = "realistic", seed = -1 }) {
+  if (!modes.has(brush)) throw new TypeError("未知的笔迹样式");
+  return new Float64Array([...color, weight, dash[0] ?? 0, dash[1] ?? 0, modes.get(brush), seed]);
+}
+
 /** 笔迹绑定只做参数和业务键转换。Rust 保存原始弧长、已经裁断的中心线、空间索引和 GPU 实例。 */
 export function bindInk(gpu, slots, slot, keys, motion) {
-  const modes = new Map([["realistic", 0], ["marker", 1], ["handdrawn", 2]]);
   /** 采样点是扁平的局部坐标对，不对长折线展开 JS 对象。 */
   function points(input) {
     if (input.length < 2 || input.length % 2) throw new RangeError("需要成对的笔迹坐标");
@@ -9,11 +16,9 @@ export function bindInk(gpu, slots, slot, keys, motion) {
   return {
     /** 上传一笔或替换同一键的显示与交互数据，缺口为原始弧长的百万分比区间。 */
     setInk(key, layer, xy, { x = 0, y = 0, width = 1, height = 1, viewWidth = width, viewHeight = height,
-      rotation = 0, color, weight = 2, dash = [], brush = "realistic", seed = -1, cuts = [], interactive = true }) {
-      if (!modes.has(brush)) throw new TypeError("未知的笔迹样式");
+      rotation = 0, cuts = [], interactive = true, ...paint }) {
       const line = points(xy);
-      const style = new Float64Array([x, y, width, height, viewWidth, viewHeight, rotation, ...color, weight,
-        dash[0] ?? 0, dash[1] ?? 0, modes.get(brush), seed, Number(interactive)]);
+      const style = new Float64Array([x, y, width, height, viewWidth, viewHeight, rotation, ...inkStyle(paint), Number(interactive)]);
       const id = slot(key, layer, true);
       motion.reset();
       gpu.ink_set(layer, id, line, new Uint32Array(cuts), style);
@@ -53,13 +58,14 @@ export function bindInk(gpu, slots, slot, keys, motion) {
       motion.reset();
       const ids = Uint32Array.from(items, key => slots.get(key)?.id ?? 0);
       gpu.ink_group(ids, new Float32Array(outline));
-      if (ids.length > 1) motion.start(schedule);
+      if (ids.length) motion.start(schedule);
     },
     /** 相对按下起点的绝对位移，同时作用于投影、命中和擦除查询。 */
     shiftInk(x, y) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError("无效的笔迹位移");
       gpu.ink_shift(x, y);
-      motion.shift(x, y);
+      // 已挂载独立合成层时，宿主可以跳过这一帧的静态画布和控件布局。
+      return motion.shift(x, y);
     },
   };
 }

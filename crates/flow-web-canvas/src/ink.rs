@@ -1,7 +1,9 @@
 //! 自由笔迹。每次修改只展开该笔的可见段。手绘样式只影响 GPU 图元，命中、框选和擦除
 //! 均使用去掉缺口的原始中心线。弧长在局部坐标中计算，避免缩放、变形或旋转使历史缺口漂移。
 mod brush;
+mod preview;
 use crate::topology::{Index, Rect};
+pub(crate) use preview::Preview;
 use std::collections::{HashMap, HashSet};
 
 const UNIT: f64 = 1_000_000.;
@@ -25,6 +27,43 @@ impl Point {
     }
     fn distance(self, b: Self) -> f64 {
         (self.x - b.x).hypot(self.y - b.y)
+    }
+}
+
+/// 正式笔迹和低延迟预览共享同一条着色器路径。弧长按世界单位累计，宽度和虚线以屏幕像素计。
+#[derive(Clone, Copy)]
+struct Pen {
+    color: [f64; 4],
+    width: f64,
+    dash: f64,
+    gap: f64,
+}
+
+impl Pen {
+    /// 页号 -1.25 表示圆头笔迹，第 17 列保留给选区平移。
+    fn segment(self, a: Point, b: Point, arc: f64) -> [f32; 18] {
+        let [r, g, b_channel, alpha] = self.color;
+        [
+            a.x,
+            a.y,
+            b.x - a.x,
+            b.y - a.y,
+            self.width,
+            arc,
+            self.dash,
+            self.gap,
+            0.,
+            0.,
+            -1.25,
+            0.,
+            r,
+            g,
+            b_channel,
+            alpha,
+            0.,
+            -1.,
+        ]
+        .map(|v| v as f32)
     }
 }
 
@@ -148,33 +187,14 @@ impl Stroke {
                     let mut a = world(points[0]);
                     for &p in &points[1..] {
                         let next = world(p);
-                        let dx = next.x - a.x;
-                        let dy = next.y - a.y;
-                        // 页号 -1.25 为圆头笔迹，第 17 列由移动预览设置。长度按世界坐标，笔宽和虚线按 CSS 像素。
-                        data.extend_from_slice(
-                            &[
-                                a.x,
-                                a.y,
-                                dx,
-                                dy,
-                                width * weight,
-                                arc,
-                                dash,
-                                gap,
-                                0.,
-                                0.,
-                                -1.25,
-                                0.,
-                                r,
-                                g,
-                                b,
-                                alpha * opacity,
-                                0.,
-                                -1.,
-                            ]
-                            .map(|v| v as f32),
-                        );
-                        arc += dx.hypot(dy);
+                        let style = Pen {
+                            width: width * weight,
+                            dash,
+                            gap,
+                            color: [r, g, b, alpha * opacity],
+                        };
+                        data.extend_from_slice(&style.segment(a, next, arc));
+                        arc += a.distance(next);
                         a = next;
                     }
                 });

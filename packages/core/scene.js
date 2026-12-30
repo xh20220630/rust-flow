@@ -1,6 +1,7 @@
 import { bindTopology } from "./topology.js";
 import { bindInk } from "./ink.js";
 import { inkLayer } from "./ink-layer.js";
+import { inkPreview } from "./ink-preview.js";
 
 // 与 Rust SpriteLayer 的页尺寸一致。每个图集矩形留一圈透明像素防止线性采样串色。
 const SIZE = 2048, PAGES = 6, BORDER = 4;
@@ -102,7 +103,7 @@ function makeAtlas(doc, gpu) {
 }
 
 /** 两个 GPU 后端共用相同的图集和拓扑接口。画布属性记录实际创建的后端。 */
-export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
+export function bindScene(canvas, gpu, signal, renderer = "webgpu", openPreview) {
   const atlas = makeAtlas(canvas.ownerDocument, gpu);
   const slots = new Map();
   const inkKeys = new Map();
@@ -126,6 +127,7 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
   function destroy() {
     if (disposed) return;
     disposed = true;
+    preview.destroy();
     motion.reset();
     signal?.removeEventListener("abort", destroy);
     slots.clear();
@@ -135,7 +137,7 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
   }
   signal?.addEventListener("abort", destroy, { once: true });
   canvas.dataset.renderer = renderer;
-  return {
+  const scene = {
     ...bindTopology(gpu, slots),
     ...bindInk(gpu, slots, slot, inkKeys, motion),
     canvas, renderer, destroy,
@@ -153,7 +155,7 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
     exportImage(view) {
       motion.reset();
       gpu.invalidate_frame();
-      if (!this.draw(view)) throw new Error("暂时无法导出画布");
+      if (!this.draw({ ...view, interacting: false })) throw new Error("暂时无法导出画布");
       const copy = canvas.ownerDocument.createElement("canvas");
       copy.width = canvas.width;
       copy.height = canvas.height;
@@ -190,6 +192,7 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
     },
     /** 重建字形图集时可保留不依赖纹理的笔迹和正在进行的平移。默认清空所有图元。 */
     clear({ keepInk = false } = {}) {
+      if (!keepInk) preview.endInk();
       if (!keepInk) motion.reset();
       for (const [key, { id, layer }] of slots) {
         if (keepInk && inkKeys.has(id)) continue;
@@ -200,7 +203,7 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
       atlas.clear();
     },
     /** 使用视口 CSS 尺寸和像素比提交画面。暂时拿不到表面时返回 null，宿主可在下一帧重试。 */
-    draw({ width, height, x, y, zoom, dpr = 1 }) {
+    draw({ width, height, x, y, zoom, dpr = 1, interacting = false }) {
       if (disposed) throw new Error("画布场景已销毁");
       const w = Math.round(width * dpr), h = Math.round(height * dpr);
       if (![w, h, zoom, dpr].every(n => Number.isFinite(n) && n > 0) || Math.max(w, h) > 8192) {
@@ -211,8 +214,12 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu") {
       atlas.flush();
       motion.camera({ width, height, x, y, zoom, dpr });
       motion.attach();
-      const geometryBytes = gpu.draw(w, h, new Float32Array([x, y, zoom, dpr]));
+      const geometryBytes = gpu.draw(w, h, new Float32Array([x, y, zoom, dpr]), interacting);
+      if (geometryBytes >= 0) preview.camera({ width, height, x, y, zoom, dpr });
       return geometryBytes < 0 ? null : { geometryBytes, instances: gpu.instances() };
     },
   };
+  const preview = inkPreview(canvas, openPreview, renderer, scene);
+  const { prepareInk, appendInk, endInk } = preview;
+  return Object.assign(scene, { prepareInk, appendInk, endInk });
 }

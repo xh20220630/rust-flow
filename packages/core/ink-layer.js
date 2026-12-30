@@ -26,8 +26,9 @@ export function inkLayer(canvas, gpu) {
       const bitmap = node.getContext("bitmaprenderer");
       const { width, height, x, y, zoom, dpr } = view;
       const camera = new Float32Array([x, y, zoom, dpr]);
-      if (!bitmap || !gpu.ink_pass(1, camera)) return;
-      const project = () => gpu.draw(canvas.width, canvas.height, camera);
+      const order = bitmap && gpu.ink_pass(1, camera);
+      if (!order) return;
+      const project = () => gpu.draw(canvas.width, canvas.height, camera, false);
       let pending;
       try {
         if (project() < 0) return;
@@ -47,7 +48,7 @@ export function inkLayer(canvas, gpu) {
         width: width / zoom + "px", height: height / zoom + "px",
         pointerEvents: "none", willChange: "transform", zIndex: getComputedStyle(canvas).zIndex,
       });
-      const state = active = { node };
+      const state = active = { node, front: order === 2 };
       pending.then(image => {
         if (state !== active || !canvas.parentElement) return image.close();
         try {
@@ -63,13 +64,16 @@ export function inkLayer(canvas, gpu) {
     /** 主画布只显示未移动对象。SDK 仍同步 Rust 偏移，选择与命中始终使用最新位置。 */
     attach() {
       if (!active?.ready || active.attached || !canvas.parentElement) return;
-      canvas.before(active.node);
+      // 单笔拖动时宿主会将其临时置顶，整组选区通常位于设备下面。保留原先的叠放顺序。
+      if (active.front) canvas.after(active.node);
+      else canvas.before(active.node);
       active.attached = true;
       gpu.ink_pass(2, []);
     },
     /** 世界坐标层和预览共用原点，直接提交绝对位移。 */
     shift(x, y) {
       if (active) active.node.style.transform = "translate(" + x + "px," + y + "px)";
+      return active?.attached === true;
     },
   };
 }

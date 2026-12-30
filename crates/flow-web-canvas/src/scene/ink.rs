@@ -1,6 +1,7 @@
 //! WASM 笔迹入口。图元与交互模型在同一调用中替换，避免图像和命中使用不同版本的几何。
-use super::{Bounds, GpuScene, Item, STRIDE};
+use super::{Bounds, GpuScene, Item, STRIDE, SpriteFrame};
 use crate::{ink::Stroke, topology::Rect};
+use flow_design::wgpu::CurrentSurfaceTexture;
 use wasm_bindgen::prelude::*;
 
 /// 按现有图层顺序追加选中边界和图元。只在选区变化时设置移动标记，不改变原始实例。
@@ -50,6 +51,74 @@ pub(super) fn append_outline(stroke: &Stroke, outline: Option<[f32; 4]>, data: &
 
 #[wasm_bindgen]
 impl GpuScene {
+    /// 独立预览表面在首批点到达时接收样式，之后只追加增量，不进入静态画布的失效队列。
+    pub fn ink_append(&mut self, xy: &[f64], style: &[f64]) -> Result<(), JsValue> {
+        if !style.is_empty() {
+            self.preview = Some(crate::ink::Preview::new(style).map_err(JsValue::from_str)?);
+        }
+        self.preview
+            .as_mut()
+            .ok_or("预览尚未开始")?
+            .append(xy, &mut self.instance_data)
+            .map_err(JsValue::from_str)
+    }
+
+    /// 直接呈现覆盖笔迹的小块区域。与白板的交互层一样，不复制全屏缓存，也不清空静态拓扑。
+    pub fn ink_present(
+        &mut self,
+        width: u32,
+        height: u32,
+        camera: &[f32],
+    ) -> Result<bool, JsValue> {
+        let &[x, y, zoom, scale] = camera else {
+            return Err("预览相机参数缺失".into());
+        };
+        if width == 0
+            || height == 0
+            || width.max(height) > self.device.limits().max_texture_dimension_2d
+            || zoom <= 0.
+            || scale <= 0.
+            || !camera.iter().all(|v| v.is_finite())
+        {
+            return Err("无效的预览视口".into());
+        }
+        if !self.configured || self.config.width != width || self.config.height != height {
+            self.config.width = width;
+            self.config.height = height;
+            self.surface.configure(&self.device, &self.config);
+            self.configured = true;
+        }
+        let frame = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(f) => f,
+            CurrentSurfaceTexture::Suboptimal(f) => {
+                self.configured = false;
+                f
+            }
+            CurrentSurfaceTexture::Outdated
+            | CurrentSurfaceTexture::Timeout
+            | CurrentSurfaceTexture::Occluded => {
+                self.configured = false;
+                return Ok(false);
+            }
+            _ => return Err("预览图层已失效".into()),
+        };
+        let target = frame.texture.create_view(&Default::default());
+        self.layer.render(
+            &self.device,
+            &self.queue,
+            SpriteFrame {
+                target: &target,
+                size: [width as f32 / scale, height as f32 / scale],
+                pan: [x, y],
+                zoom,
+                scale,
+                data: &self.instance_data,
+            },
+        );
+        self.queue.present(frame);
+        Ok(true)
+    }
+
     /// 局部点列和百万分比缺口按笔提交。尺寸、颜色和交互开关由 npm 绑定统一打包。
     pub fn ink_set(
         &mut self,
@@ -139,12 +208,13 @@ impl GpuScene {
         }
     }
 
-    /// 只在整组选区位于绘制列表最底层且全部落在上次相机内时分离。其余情况继续按原顺序逐帧合成。
-    pub fn ink_pass(&mut self, pass: u8, camera: &[f32]) -> bool {
+    /// 只分离可完整投影的连续首尾图层。返回 1 表示底层，2 表示顶层，0 表示需要保留交错顺序。
+    pub fn ink_pass(&mut self, pass: u8, camera: &[f32]) -> u8 {
+        let mut order = 1;
         if pass == 1 {
             // 建组已使上一帧失效。用宿主即将提交的相机判定是否能完整截取选区。
             let &[x, y, zoom, dpr] = camera else {
-                return false;
+                return 0;
             };
             let area = Bounds {
                 left: -x / zoom,
@@ -153,17 +223,22 @@ impl GpuScene {
                 bottom: (self.config.height as f32 / dpr - y) / zoom,
             };
             let n = self.ink.moving.len();
-            if n == 0
-                || self.items.iter().take(n).any(|((_, id), item)| {
-                    !self.ink.moving.contains(id) || !area.contains(item.bounds)
-                })
-            {
-                return false;
+            let selected = |((_, id), item): (&(i32, u32), &Item)| {
+                self.ink.moving.contains(id) && area.contains(item.bounds)
+            };
+            if n == 0 {
+                return 0;
+            }
+            if !self.items.iter().take(n).all(selected) {
+                if !self.items.iter().rev().take(n).all(selected) {
+                    return 0;
+                }
+                order = 2;
             }
         }
         self.ink_pass = pass;
         self.coverage = None;
         self.cached_view = None;
-        true
+        order
     }
 }

@@ -133,11 +133,17 @@ export interface CanvasScene {
   /** 颜色为归一化的 RGBA 分量。路径支持直线、折线及三次曲线。 */
   path(key: unknown, layer: number, segments: Array<{ start: Point; end: Point; control1?: Point; control2?: Point }>,
     style: { color: [number,number,number,number]; width: number; dash?: number[] }): void;
-  /** 由宿主按帧调用。表面暂时不可用时返回 null。 */
-  draw(view: Viewport & { width: number; height: number; dpr?: number }): { geometryBytes: number; instances: number } | null;
+  /** 连续相机操作可传 interacting，停止后按最终倍率再提交正常帧。表面暂时不可用时返回 null。 */
+  draw(view: Viewport & { width: number; height: number; dpr?: number; interacting?: boolean }): { geometryBytes: number; instances: number } | null;
   remove(key: unknown): void;
   /** 只在内容或位置改变时提交一笔。xy 是扁平的 [x,y,...]。 */
   setInk(key: unknown, layer: number, xy: ArrayLike<number>, style: InkStyle): void;
+  /** 在启用画笔时预热交互表面。资源不足时通过主场景预览。 */
+  prepareInk(): Promise<boolean>;
+  /** 第一次传入笔刷和主场景重绘回调，后续仅提交新采样的世界坐标。 */
+  appendInk(xy: ArrayLike<number>, style?: Pick<InkStyle, "color" | "weight" | "dash" | "brush" | "seed">, requestDraw?: () => void): void;
+  /** 取消立即撤下，正常完成可等待主画布下一帧接管。 */
+  endInk(afterDraw?: boolean): void;
   /** 返回最上层命中的键，半径使用世界单位。 */
   hitInk(x: number, y: number, radius?: number): unknown | null;
   /** 返回覆盖率达到指定百分比且可见中心线相交的笔迹。 */
@@ -148,8 +154,8 @@ export interface CanvasScene {
   eraseInkObjects(xy: ArrayLike<number>, zoom: number): Array<{ x: number; y: number; key: unknown | null }>;
   /** 空集合结束临时移动。可传 RGBA 边界和请求下一帧的回调。画布处于世界坐标层时传回调可复用 GPU 选区快照。 */
   groupInk(keys: Iterable<unknown>, outline?: number[], schedule?: () => void): void;
-  /** 设置当前选区相对于起点的世界坐标偏移。 */
-  shiftInk(x: number, y: number): void;
+  /** 设置当前选区相对于起点的世界坐标偏移。返回 true 表示合成层已移动，无需单独触发主场景重绘。 */
+  shiftInk(x: number, y: number): boolean;
   clear(options?: {keepInk?: boolean}): void;
   destroy(): void;
 }

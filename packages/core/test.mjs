@@ -206,3 +206,76 @@ test("选区完整快照在原点对齐后仍可平移，倍率变化时恢复�
     }
   }
 });
+
+test("连续落笔只提交新增点和局部 GPU 表面，结束和销毁释放预览", async () => {
+  const { bindScene } = await import("./scene.js");
+  const calls = [];
+  const overlay = { style: {}, setAttribute() {}, remove() { this.parentElement = null; } };
+  const canvas = { dataset: {}, parentElement: {}, ownerDocument: { createElement: () => overlay },
+    after(node) { node.parentElement = this.parentElement; } };
+  const main = { draw() { calls.push("main"); return 0; }, instances: () => 0, free() {} };
+  const layer = {
+    ink_append(xy, style) { calls.push([xy.length, style.length]); },
+    ink_present(w, h) { calls.push(w * h); return true; },
+    free() { calls.push("release"); },
+  };
+  const scene = bindScene(canvas, main, null, "webgl2", async () => layer);
+  scene.draw({ x: 0, y: 0, width: 1600, height: 1000, zoom: 1 });
+  await scene.prepareInk();
+  scene.appendInk([50, 80], { color: [0.2, 0.5, 0.9, 1], weight: 2 });
+  scene.appendInk([55, 88, 66, 92]);
+  scene.appendInk([79, 90]);
+  assert.equal(calls.filter(x => x === "main").length, 1);
+  assert.deepEqual(calls.filter(Array.isArray).map(a => a[0]), [2, 4, 2]);
+  assert.ok(calls.filter(Number.isFinite).every(area => area < 256 * 256));
+  assert.equal(overlay.parentElement, canvas.parentElement);
+  scene.endInk();
+  assert.equal(overlay.parentElement, null);
+  scene.destroy();
+  assert.equal(calls.at(-1), "release");
+});
+
+test("预热时开始的笔迹只移交一次，收笔等待静态场景呈现", async () => {
+  const { bindScene } = await import("./scene.js");
+  const calls = [];
+  const node = { style: {}, setAttribute() {}, remove() { this.parentElement = null; } };
+  const canvas = { dataset: {}, parentElement: {}, ownerDocument: { createElement: () => node },
+    after(layer) { layer.parentElement = this.parentElement; } };
+  const main = {
+    draw: () => 0, instances: () => 0, free() {},
+    ink_set(layer, id, points) { calls.push(["fallback", points.length]); },
+    remove() { calls.push(["remove"]); },
+  };
+  let resolve;
+  const scene = bindScene(canvas, main, null, "webgpu", () => new Promise(done => { resolve = done; }));
+  const camera = { x: 0, y: 0, width: 1600, height: 900, zoom: 1 };
+  scene.draw(camera);
+  const ready = scene.prepareInk();
+  scene.appendInk([15, 16], { color: [0, 0, 0, 1] });
+  resolve({
+    ink_append(points) { calls.push(["append", points.length]); },
+    ink_present: () => true, free() {},
+  });
+  await ready;
+  scene.appendInk([20, 18, 23, 24]);
+  scene.appendInk([27, 26]);
+  assert.deepEqual(calls, [["fallback", 2], ["append", 2], ["remove"], ["append", 4], ["append", 2]]);
+  scene.endInk(true);
+  assert.equal(node.parentElement, canvas.parentElement);
+  scene.draw(camera);
+  assert.equal(node.parentElement, null);
+  scene.destroy();
+});
+
+test("离开正在预热的实验后释放交互表面，禁止迟到的笔画", async () => {
+  const { bindScene } = await import("./scene.js");
+  const doc = { createElement: () => ({ style: {}, setAttribute() {}, remove() {} }) };
+  let freed = 0;
+  const scene = bindScene({ ownerDocument: doc, dataset: {} }, { free() {} }, null,
+    "webgl2", async () => ({ free() { freed++; } }));
+  const ready = scene.prepareInk();
+  scene.destroy();
+  assert.equal(await ready, false);
+  assert.equal(freed, 1);
+  assert.throws(() => scene.appendInk([0,0], { color: [1,0,0,1] }), /已销毁/);
+});
