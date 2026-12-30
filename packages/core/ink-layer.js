@@ -1,79 +1,83 @@
 /**
- * 完全处于视口内的大选区复用 Rust GPU 渲染的透明帧。浏览器合成器仅做整层位移，
- * 不需要额外 GPU 设备，也不经 Canvas 2D 读回或重绘。交错图层仍由正常着色器投影。
+ * 仅在宿主本来就要绘制的帧里截取选区。选区移动仍用浏览器合成，
+ * 交错图层或缺少位图能力时沿用主场景的 GPU 位移。
  */
 export function inkLayer(canvas, gpu) {
-  let view, active;
+  let active;
 
-  /** 协作修改、图层切换、导出和结束手势都先恢复正常投影，过期的异步结果必须释放。 */
+  /** 快速松手可以直接取消尚未截取的选区。已挂载的选区先归还给主场景再撤下。 */
   function reset() {
     if (!active) return;
     if (active.attached) gpu.ink_pass(0, []);
-    active.node.remove();
+    active.node?.remove();
     active = undefined;
   }
+
+  /** 截取只占用一次额外提交，紧随其后的常规 draw 会恢复主画布，无需再单独绘制一次。 */
+  function capture(state, view, camera) {
+    const order = gpu.ink_pass(1, camera);
+    if (!order) return reset();
+    // 层级交错、超出视口或提前取消都无需创建合成画布。
+    let bitmap, pending;
+    try {
+      state.node = canvas.ownerDocument.createElement("canvas");
+      bitmap = state.node.getContext("bitmaprenderer");
+      if (!bitmap || gpu.draw(canvas.width, canvas.height, camera, false) < 0) return reset();
+      pending = createImageBitmap(canvas);
+    } catch {
+      // 可选的截图失败不能打断本帧的正常绘制。
+      return reset();
+    } finally {
+      gpu.ink_pass(0, []);
+    }
+    const { node, schedule } = state;
+    const { x, y, width, height, zoom } = view;
+    state.view = view;
+    state.front = order === 2;
+    node.setAttribute("aria-hidden", "true");
+    node.setAttribute("data-html2canvas-ignore", "");
+    node.className = "ink-motion-layer";
+    Object.assign(node.style, {
+      position: "absolute", left: -x / zoom + "px", top: -y / zoom + "px",
+      width: width / zoom + "px", height: height / zoom + "px",
+      transform: state.transform, pointerEvents: "none", zIndex: getComputedStyle(canvas).zIndex,
+    });
+    pending.then(image => {
+      if (state !== active || !canvas.parentElement) return image.close();
+      try {
+        bitmap.transferFromImageBitmap(image);
+      } finally {
+        image.close();
+      }
+      state.ready = true;
+      schedule();
+    }).catch(() => { if (state === active) reset(); });
+  }
+
   return {
     reset,
-    /** 选区已完整绘入世界坐标层。滚动或对齐像素仅改变视口原点，不改变该层的世界位置。 */
-    camera(next) {
-      if (active && (view.zoom !== next.zoom || view.dpr !== next.dpr)) reset();
-      view = next;
-    },
-    /** 使用原相机渲染一次选中图元，同一任务内恢复主场景，避免中途只显示选区。 */
+    /** 建组只记录请求。松手、图元更新和导出都会先取消过期请求。 */
     start(schedule) {
-      if (!view || !schedule || !canvas.parentElement || typeof createImageBitmap !== "function") return;
-      const node = canvas.ownerDocument.createElement("canvas");
-      const bitmap = node.getContext("bitmaprenderer");
-      const { width, height, x, y, zoom, dpr } = view;
-      const camera = new Float32Array([x, y, zoom, dpr]);
-      const order = bitmap && gpu.ink_pass(1, camera);
-      if (!order) return;
-      const project = () => gpu.draw(canvas.width, canvas.height, camera, false);
-      let pending;
-      try {
-        if (project() < 0) return;
-        pending = createImageBitmap(canvas);
-      } catch {
-        // 可选合成层不可用时，正常的 GPU 移动不依赖该能力。
-        return;
-      } finally {
-        gpu.ink_pass(0, []);
-        project();
-      }
-      node.setAttribute("aria-hidden", "true");
-      node.setAttribute("data-html2canvas-ignore", "");
-      node.className = "ink-motion-layer";
-      Object.assign(node.style, {
-        position: "absolute", left: -x / zoom + "px", top: -y / zoom + "px",
-        width: width / zoom + "px", height: height / zoom + "px",
-        pointerEvents: "none", willChange: "transform", zIndex: getComputedStyle(canvas).zIndex,
-      });
-      const state = active = { node, front: order === 2 };
-      pending.then(image => {
-        if (state !== active || !canvas.parentElement) return image.close();
-        try {
-          bitmap.transferFromImageBitmap(image);
-        } finally {
-          image.close();
-        }
-        // 只在宿主准备提交下一帧时插入，防止主画布和预览同时显示笔迹。
-        state.ready = true;
-        schedule();
-      }).catch(() => { if (state === active) reset(); });
+      if (!schedule || !canvas.parentElement || typeof createImageBitmap !== "function") return;
+      active = { schedule, transform: "" };
     },
-    /** 主画布只显示未移动对象。SDK 仍同步 Rust 偏移，选择与命中始终使用最新位置。 */
-    attach() {
-      if (!active?.ready || active.attached || !canvas.parentElement) return;
-      // 单笔拖动时宿主会将其临时置顶，整组选区通常位于设备下面。保留原先的叠放顺序。
+    /** 同一帧内切换主场景和独立图层。缩放时恢复正常投影，平移沿用世界坐标原点。 */
+    beforeDraw(view, camera) {
+      if (!active) return;
+      if (!active.view) return capture(active, view, camera);
+      if (active.view.zoom !== view.zoom || active.view.dpr !== view.dpr) return reset();
+      if (!active.ready || active.attached || !canvas.parentElement) return;
       if (active.front) canvas.after(active.node);
       else canvas.before(active.node);
       active.attached = true;
       gpu.ink_pass(2, []);
     },
-    /** 世界坐标层和预览共用原点，直接提交绝对位移。 */
+    /** 保留首帧之前的位移。Rust 在原位截取选区，合成时只应用一次绝对偏移。 */
     shift(x, y) {
-      if (active) active.node.style.transform = "translate(" + x + "px," + y + "px)";
-      return active?.attached === true;
+      if (!active) return false;
+      active.transform = "translate(" + x + "px," + y + "px)";
+      if (active.node) active.node.style.transform = active.transform;
+      return active.attached === true;
     },
   };
 }

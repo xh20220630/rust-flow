@@ -212,7 +212,10 @@ impl GpuScene {
     pub fn ink_pass(&mut self, pass: u8, camera: &[f32]) -> u8 {
         let mut order = 1;
         if pass == 1 {
-            // 建组已使上一帧失效。用宿主即将提交的相机判定是否能完整截取选区。
+            // 选区只能在已配置过的画布上截取。首帧直接交给普通投影。
+            if !self.configured {
+                return 0;
+            }
             let &[x, y, zoom, dpr] = camera else {
                 return 0;
             };
@@ -236,6 +239,9 @@ impl GpuScene {
                 order = 2;
             }
         }
+        // 采样时指针可能已经移动。只复位渲染偏移，命中和框选继续使用最新位置。
+        self.layer
+            .set_ink_offset(if pass == 1 { [0.; 2] } else { self.ink.offset });
         self.ink_pass = pass;
         self.coverage = None;
         self.cached_view = None;

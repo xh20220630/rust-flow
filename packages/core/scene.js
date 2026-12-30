@@ -209,13 +209,16 @@ export function bindScene(canvas, gpu, signal, renderer = "webgpu", openPreview)
       if (![w, h, zoom, dpr].every(n => Number.isFinite(n) && n > 0) || Math.max(w, h) > 8192) {
         throw new RangeError("无效的画布尺寸或倍率");
       }
+      // 表面配置仍是前一帧的尺寸。窗口大小改变时用主场景投影，避免截取不完整的选区。
+      if (canvas.width !== w || canvas.height !== h) motion.reset();
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
       atlas.flush();
-      motion.camera({ width, height, x, y, zoom, dpr });
-      motion.attach();
-      const geometryBytes = gpu.draw(w, h, new Float32Array([x, y, zoom, dpr]), interacting);
-      if (geometryBytes >= 0) preview.camera({ width, height, x, y, zoom, dpr });
+      const view = { width, height, x, y, zoom, dpr };
+      const camera = new Float32Array([x, y, zoom, dpr]);
+      motion.beforeDraw(view, camera);
+      const geometryBytes = gpu.draw(w, h, camera, interacting);
+      if (geometryBytes >= 0) preview.camera(view);
       return geometryBytes < 0 ? null : { geometryBytes, instances: gpu.instances() };
     },
   };

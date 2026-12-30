@@ -549,10 +549,7 @@ impl GpuScene {
             self.coverage = None;
         }
         // 移动中的笔迹可以越过原始包围盒。相机或选区位移改变时复用实例缓冲，按新位置合成整帧。
-        // 相机移动与选区截取只需要当前帧，直接呈现到表面，避免再复制一次整屏。
-        // 未写入 snapshot 的帧绝不能作为下一次局部更新的底图。
-        let direct = (interacting && !self.ink.strokes.is_empty()) || self.ink_pass == 1;
-        let patch = if !direct && self.ink.moving.is_empty() {
+        let patch = if self.ink.moving.is_empty() {
             self.patch(camera)
         } else {
             None
@@ -602,8 +599,9 @@ impl GpuScene {
             self.coverage = patch.is_none().then_some(coverage);
             self.damage = None;
         }
-        let retained = self.snapshot.as_ref().filter(|_| !direct);
-        let target = retained
+        let target = self
+            .snapshot
+            .as_ref()
             .unwrap_or(&frame.texture)
             .create_view(&Default::default());
         let args = SpriteFrame {
@@ -614,7 +612,7 @@ impl GpuScene {
             scale,
             data: &self.instance_data,
         };
-        let stats = if let Some(cache) = retained {
+        let stats = if let Some(cache) = &self.snapshot {
             self.layer.render_retained(
                 &self.device,
                 &self.queue,
@@ -631,7 +629,9 @@ impl GpuScene {
         } else {
             self.layer.redraw(&self.device, &self.queue, args)
         };
-        self.cached_view = (!direct).then_some(camera);
+        // 缩放预览可能沿用了旧倍率的笔迹纹理。即使停下时相机相同，也必须恢复精确笔宽，
+        // 不能把过渡帧当作下一次局部绘制的底图或用相机相同的条件跳过精绘。
+        self.cached_view = (!interacting).then_some(camera);
         self.queue.present(frame);
         Ok((tile_bytes + stats.geometry_bytes) as i32)
     }

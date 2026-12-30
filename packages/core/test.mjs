@@ -172,34 +172,54 @@ test("笔迹槽位在重建字形图集时保留，命中、框选、扫擦和�
   scene.destroy();
 });
 
-test("选区完整快照在原点对齐后仍可平移，倍率变化时恢复正常 GPU 投影", async () => {
-  const { inkLayer } = await import("./ink-layer.js");
-  const passes = [], calls = [];
+test("选区复用宿主的绘制帧，快速松手不截屏，首帧前的位移只应用一次", async () => {
+  const { bindScene } = await import("./scene.js");
+  const passes = [], calls = [], draws = [];
+  let created = 0;
   const node = {
     style: {}, setAttribute() {}, remove: () => calls.push("remove"),
     getContext: () => ({ transferFromImageBitmap: () => calls.push("transfer") }),
   };
-  const canvas = { ownerDocument: { createElement: () => node }, parentElement: {}, before: () => calls.push("attach") };
-  const layer = inkLayer(canvas, { ink_pass: pass => Boolean(passes.push(pass)), draw: () => 0 });
+  const canvas = { dataset: {}, ownerDocument: { createElement() { created++; return node; } }, parentElement: {}, before: () => calls.push("attach") };
+  let pass = 0;
+  const scene = bindScene(canvas, {
+    ink_pass(next) { passes.push(next); pass = next; return 1; },
+    ink_group() {}, ink_set() {}, ink_shift() {}, instances: () => 1, free() {},
+    draw() { draws.push(pass); return 0; },
+  });
   // 模拟浏览器的异步位图交接，结束后恢复进程全局环境。
   const globals = { createImageBitmap: globalThis.createImageBitmap, getComputedStyle: globalThis.getComputedStyle };
   try {
     globalThis.createImageBitmap = async () => ({ close() {} });
     globalThis.getComputedStyle = () => ({ zIndex: "3" });
     const camera = { width: 200, height: 150, x: 0.1, y: 0, dpr: 2, zoom: 1 };
-    layer.camera(camera);
-    layer.start(() => calls.push("schedule"));
-    layer.shift(10, 5);
+    const schedule = () => calls.push("schedule");
+    scene.setInk("a", 1, [0, 0, 10, 5], { color: [0, 0, 0, 1] });
+    scene.draw(camera);
+    scene.groupInk(["a"], [], schedule);
+    scene.groupInk([]);
+    assert.deepEqual(draws, [0]);
+    assert.equal(created, 0);
+    calls.length = 0;
+    scene.groupInk(["a"], [], schedule);
+    scene.shiftInk(10, 5);
+    scene.draw(camera);
+    assert.deepEqual(draws, [0, 1, 0]);
     await Promise.resolve();
-    layer.camera({ ...camera, x: 0 });
-    layer.attach();
+    scene.draw({ ...camera, x: 0 });
     assert.deepEqual(passes, [1, 0, 2]);
-    assert.deepEqual(calls, ["transfer", "schedule", "attach"]);
+    assert.deepEqual(calls, ["schedule", "transfer", "schedule", "attach"]);
     assert.equal(node.style.transform, "translate(10px,5px)");
-    layer.camera({ ...camera, zoom: 2 });
+    scene.draw({ ...camera, zoom: 2 });
     assert.equal(calls.at(-1), "remove");
     assert.deepEqual(passes, [1, 0, 2, 0]);
+    // 缩小视口会改变可见范围，不能用旧尺寸截取一张被裁掉的选区。
+    scene.groupInk(["a"], [], schedule);
+    scene.draw({ ...camera, width: 100 });
+    assert.equal(created, 1);
+    assert.deepEqual(passes, [1, 0, 2, 0]);
   } finally {
+    scene.destroy();
     for (const [name, old] of Object.entries(globals)) {
       if (old === undefined) delete globalThis[name];
       else globalThis[name] = old;

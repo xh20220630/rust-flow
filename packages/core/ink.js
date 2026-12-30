@@ -59,6 +59,8 @@ export function bindInk(gpu, slots, slot, keys, motion) {
       const ids = Uint32Array.from(items, key => slots.get(key)?.id ?? 0);
       gpu.ink_group(ids, new Float32Array(outline));
       if (ids.length) motion.start(schedule);
+      // 首次提交与普通重绘共用宿主的帧队列，避免在指针事件内同步绘制主画布。
+      schedule?.();
     },
     /** 相对按下起点的绝对位移，同时作用于投影、命中和擦除查询。 */
     shiftInk(x, y) {

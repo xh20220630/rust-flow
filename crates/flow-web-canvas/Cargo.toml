@@ -1,6 +1,6 @@
 [package]
 name = "flow-web-canvas"
-version = "0.2.0-dlab.24"
+version = "0.2.0-dlab.27"
 edition = "2024"
 publish = false
 
