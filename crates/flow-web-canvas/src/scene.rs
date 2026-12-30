@@ -548,12 +548,10 @@ impl GpuScene {
             self.ink_tile = None;
             self.coverage = None;
         }
-        // 移动中的笔迹可以越过原始包围盒。相机或选区位移改变时复用实例缓冲，按新位置合成整帧。
-        let patch = if self.ink.moving.is_empty() {
-            self.patch(camera)
-        } else {
-            None
-        };
+        // 相机交互与笔迹位移期间不能沿用局部底图。选区截取、挂载前的预览和挂载后的
+        // 背景也都只需当前帧，直接写表面，省去 WebGPU 整屏复制或 WebGL2 全屏贴图。
+        let transient = interacting || !self.ink.moving.is_empty();
+        let patch = if transient { None } else { self.patch(camera) };
         let rebuild = self.damage.is_some()
             || self.coverage.is_none_or(|old| {
                 !old.contains(area) || old.right - old.left > 3. * (area.right - area.left)
@@ -599,9 +597,8 @@ impl GpuScene {
             self.coverage = patch.is_none().then_some(coverage);
             self.damage = None;
         }
-        let target = self
-            .snapshot
-            .as_ref()
+        let retained = self.snapshot.as_ref().filter(|_| !transient);
+        let target = retained
             .unwrap_or(&frame.texture)
             .create_view(&Default::default());
         let args = SpriteFrame {
@@ -612,7 +609,7 @@ impl GpuScene {
             scale,
             data: &self.instance_data,
         };
-        let stats = if let Some(cache) = &self.snapshot {
+        let stats = if let Some(cache) = retained {
             self.layer.render_retained(
                 &self.device,
                 &self.queue,
@@ -629,9 +626,9 @@ impl GpuScene {
         } else {
             self.layer.redraw(&self.device, &self.queue, args)
         };
-        // 缩放预览可能沿用了旧倍率的笔迹纹理。即使停下时相机相同，也必须恢复精确笔宽，
-        // 不能把过渡帧当作下一次局部绘制的底图或用相机相同的条件跳过精绘。
-        self.cached_view = (!interacting).then_some(camera);
+        // 直出帧没有写入底图。即使相机不变，下一次稳定绘制也要恢复精确笔宽和完整底图，
+        // 否则同视口去重会跳过精绘，局部更新还可能带回移动前的残影。
+        self.cached_view = (!transient).then_some(camera);
         self.queue.present(frame);
         Ok((tile_bytes + stats.geometry_bytes) as i32)
     }
